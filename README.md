@@ -56,3 +56,7 @@ The Files workspace lists directories over a short-lived SSH/SFTP connection usi
 ### SFTP file operations
 
 The Files workspace supports directory creation, file upload (100 MiB maximum), file download (25 MiB maximum), rename, and delete. Uploads do not overwrite existing files; rename rejects an existing destination. Delete requires confirmation in the UI and removes files or empty directories (non-empty directories must first be emptied). Remote operations use the saved SSH credential, per-user host ownership checks, and strict host-key verification. Downloads are size-limited in memory; large-file streaming and recursive directory operations are intentionally not enabled in this release.
+
+### Remote text editor and previews
+
+The SFTP file browser includes a Monaco-based editor with language detection for common source/configuration formats, multiple open-file tabs, light/dark themes, and UTF-8 editing up to 2 MiB. Saves use optimistic SHA-256 version checks and create a timestamped backup in a sibling `.momken-backups/` directory before replacing the original. Image (PNG, JPEG, GIF, WebP, SVG, BMP, ICO) and PDF previews reuse the bounded 25 MiB download endpoint; other file types are not previewed. The editor's browser-side test suite runs with `npm run test` in `apps/web`.
