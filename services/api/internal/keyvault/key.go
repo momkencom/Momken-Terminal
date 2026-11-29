@@ -36,17 +36,25 @@ func Generate(name string) (Key, error) {
 
 func Import(privateKey, passphrase, name string) (Key, error) {
 	data := []byte(strings.TrimSpace(privateKey))
-	var signer ssh.Signer
+	var raw any
 	var err error
 	if strings.TrimSpace(passphrase) != "" {
-		signer, err = ssh.ParsePrivateKeyWithPassphrase(data, []byte(passphrase))
+		raw, err = ssh.ParseRawPrivateKeyWithPassphrase(data, []byte(passphrase))
 	} else {
-		signer, err = ssh.ParsePrivateKey(data)
+		raw, err = ssh.ParseRawPrivateKey(data)
 	}
 	if err != nil {
 		return Key{}, errors.New("private key is invalid or its passphrase is incorrect")
 	}
-	return describe(name, privateKey, signer), nil
+	signer, err := ssh.NewSignerFromKey(raw)
+	if err != nil {
+		return Key{}, errors.New("private key format is not supported")
+	}
+	unlocked, err := ssh.MarshalPrivateKey(raw, "")
+	if err != nil {
+		return Key{}, errors.New("could not normalize imported private key")
+	}
+	return describe(name, string(pem.EncodeToMemory(unlocked)), signer), nil
 }
 
 func describe(name, privateKey string, signer ssh.Signer) Key {

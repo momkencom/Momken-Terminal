@@ -10,20 +10,22 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 
 type Locale = "ar" | "en";
 type SSHKey = { id: string; name: string; key_type: string; public_key: string; fingerprint: string; created_at: string };
 type CreatedKey = { key: SSHKey; private_key: string; warning: string };
+type HostOption = { id: string; name: string; hostname: string; auth_type: string };
 
 const labels = {
   en: {
     title: "SSH key vault", description: "Create and securely store keys for your server connections.", create: "Add SSH key", empty: "No SSH keys yet", emptyDesc: "Generate a new Ed25519 key or import an existing OpenSSH private key.",
-    generate: "Generate new", import: "Import existing", name: "Key name", namePlaceholder: "My workstation", private: "Private key", privatePlaceholder: "Paste an OpenSSH private key", passphrase: "Key passphrase", optional: "Optional", cancel: "Cancel", save: "Save key", creating: "Saving…", generated: "SSH key created", imported: "SSH key imported", failed: "Could not save SSH key", fingerprint: "SHA-256 fingerprint", public: "Public key", copy: "Copy", copied: "Copied", delete: "Delete", deleteTitle: "Delete SSH key?", deleteDesc: "This permanently removes the encrypted private key and public key from your vault.", deleted: "SSH key deleted", deleteFailed: "Could not delete SSH key", privateTitle: "Save your private key", privateDesc: "This is the only time the private key will be displayed. Copy it now and store it somewhere safe.", privateWarning: "Anyone with this private key can authenticate as you. Never share it.", done: "I saved it", loading: "Loading SSH keys…", loadFailed: "Could not load SSH keys", type: "Key type", created: "Created", secure: "Encrypted at rest", copiedPrivate: "Private key copied", noPrivate: "Private keys are never returned by the list API.",
+    generate: "Generate new", import: "Import existing", name: "Key name", namePlaceholder: "My workstation", private: "Private key", privatePlaceholder: "Paste an OpenSSH private key", passphrase: "Key passphrase", optional: "Optional", cancel: "Cancel", save: "Save key", creating: "Saving…", generated: "SSH key created", imported: "SSH key imported", failed: "Could not save SSH key", fingerprint: "SHA-256 fingerprint", public: "Public key", copy: "Copy", copied: "Copied", delete: "Delete", deleteTitle: "Delete SSH key?", deleteDesc: "This permanently removes the encrypted private key and public key from your vault.", deleted: "SSH key deleted", deleteFailed: "Could not delete SSH key", privateTitle: "Save your private key", privateDesc: "This is the only time the private key will be displayed. Copy it now and store it somewhere safe.", privateWarning: "Anyone with this private key can authenticate as you. Never share it.", done: "I saved it", loading: "Loading SSH keys…", loadFailed: "Could not load SSH keys", type: "Key type", created: "Created", secure: "Encrypted at rest", copiedPrivate: "Private key copied", noPrivate: "Private keys are never returned by the list API.", install: "Install on host", installTitle: "Install public key", installDesc: "Add this public key to the selected server’s ~/.ssh/authorized_keys. The existing file is backed up first.", targetHost: "Target host", chooseHost: "Select a saved host", installNow: "Install key", installing: "Installing…", installed: "Public key installed", alreadyInstalled: "This public key is already installed", installFailed: "Could not install public key", backup: "Backup", noHosts: "No saved hosts are available.",
   },
   ar: {
     title: "خزنة مفاتيح SSH", description: "أنشئ مفاتيح الاتصال بالخوادم واحفظها مشفّرة بأمان.", create: "إضافة مفتاح SSH", empty: "لا توجد مفاتيح SSH بعد", emptyDesc: "أنشئ مفتاح Ed25519 جديداً أو استورد مفتاح OpenSSH خاصاً موجوداً.",
-    generate: "إنشاء جديد", import: "استيراد موجود", name: "اسم المفتاح", namePlaceholder: "جهاز العمل", private: "المفتاح الخاص", privatePlaceholder: "الصق مفتاح OpenSSH الخاص", passphrase: "عبارة مرور المفتاح", optional: "اختياري", cancel: "إلغاء", save: "حفظ المفتاح", creating: "جارٍ الحفظ…", generated: "تم إنشاء مفتاح SSH", imported: "تم استيراد مفتاح SSH", failed: "تعذر حفظ مفتاح SSH", fingerprint: "بصمة SHA-256", public: "المفتاح العام", copy: "نسخ", copied: "تم النسخ", delete: "حذف", deleteTitle: "حذف مفتاح SSH؟", deleteDesc: "سيتم حذف المفتاح الخاص المشفّر والمفتاح العام نهائياً من الخزنة.", deleted: "تم حذف مفتاح SSH", deleteFailed: "تعذر حذف المفتاح", privateTitle: "احفظ مفتاحك الخاص", privateDesc: "هذه هي المرة الوحيدة التي سيظهر فيها المفتاح الخاص. انسخه الآن واحفظه في مكان آمن.", privateWarning: "يمكن لأي شخص يمتلك هذا المفتاح المصادقة بهويتك. لا تشاركه أبداً.", done: "تم الحفظ", loading: "جارٍ تحميل مفاتيح SSH…", loadFailed: "تعذر تحميل مفاتيح SSH", type: "نوع المفتاح", created: "تاريخ الإنشاء", secure: "مشفّر أثناء التخزين", copiedPrivate: "تم نسخ المفتاح الخاص", noPrivate: "لا تُعاد المفاتيح الخاصة مطلقاً عبر واجهة قائمة المفاتيح.",
+    generate: "إنشاء جديد", import: "استيراد موجود", name: "اسم المفتاح", namePlaceholder: "جهاز العمل", private: "المفتاح الخاص", privatePlaceholder: "الصق مفتاح OpenSSH الخاص", passphrase: "عبارة مرور المفتاح", optional: "اختياري", cancel: "إلغاء", save: "حفظ المفتاح", creating: "جارٍ الحفظ…", generated: "تم إنشاء مفتاح SSH", imported: "تم استيراد مفتاح SSH", failed: "تعذر حفظ مفتاح SSH", fingerprint: "بصمة SHA-256", public: "المفتاح العام", copy: "نسخ", copied: "تم النسخ", delete: "حذف", deleteTitle: "حذف مفتاح SSH؟", deleteDesc: "سيتم حذف المفتاح الخاص المشفّر والمفتاح العام نهائياً من الخزنة.", deleted: "تم حذف مفتاح SSH", deleteFailed: "تعذر حذف المفتاح", privateTitle: "احفظ مفتاحك الخاص", privateDesc: "هذه هي المرة الوحيدة التي سيظهر فيها المفتاح الخاص. انسخه الآن واحفظه في مكان آمن.", privateWarning: "يمكن لأي شخص يمتلك هذا المفتاح المصادقة بهويتك. لا تشاركه أبداً.", done: "تم الحفظ", loading: "جارٍ تحميل مفاتيح SSH…", loadFailed: "تعذر تحميل مفاتيح SSH", type: "نوع المفتاح", created: "تاريخ الإنشاء", secure: "مشفّر أثناء التخزين", copiedPrivate: "تم نسخ المفتاح الخاص", noPrivate: "لا تُعاد المفاتيح الخاصة مطلقاً عبر واجهة قائمة المفاتيح.", install: "تثبيت على خادم", installTitle: "تثبيت المفتاح العام", installDesc: "إضافة المفتاح العام إلى ~/.ssh/authorized_keys على الخادم المحدد. سيتم إنشاء نسخة احتياطية من الملف الحالي أولاً.", targetHost: "الخادم المستهدف", chooseHost: "اختر خادماً محفوظاً", installNow: "تثبيت المفتاح", installing: "جارٍ التثبيت…", installed: "تم تثبيت المفتاح العام", alreadyInstalled: "المفتاح العام مثبت مسبقاً", installFailed: "تعذر تثبيت المفتاح العام", backup: "النسخة الاحتياطية", noHosts: "لا توجد خوادم محفوظة.",
   },
 } satisfies Record<Locale, Record<string, string>>;
 
@@ -31,6 +33,10 @@ export function SSHKeyManager({ locale }: { locale: Locale }) {
   const t = labels[locale];
   const rtl = locale === "ar";
   const [keys, setKeys] = useState<SSHKey[]>([]);
+  const [hosts, setHosts] = useState<HostOption[]>([]);
+  const [installTarget, setInstallTarget] = useState<SSHKey | null>(null);
+  const [selectedHostID, setSelectedHostID] = useState("");
+  const [installing, setInstalling] = useState(false);
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [mode, setMode] = useState<"generate" | "import">("generate");
@@ -41,6 +47,10 @@ export function SSHKeyManager({ locale }: { locale: Locale }) {
 
   useEffect(() => {
     let active = true;
+    fetch("/api/v1/hosts", { cache: "no-store" })
+      .then(async (response) => response.ok ? await response.json() as HostOption[] : [])
+      .then((items) => { if (active) setHosts(items); })
+      .catch(() => { if (active) setHosts([]); });
     fetch("/api/v1/keys", { cache: "no-store" })
       .then(async (response) => {
         if (!response.ok) throw new Error(t.loadFailed);
@@ -87,6 +97,21 @@ export function SSHKeyManager({ locale }: { locale: Locale }) {
     finally { setDeleting(false); }
   }
 
+  async function installKey() {
+    if (!installTarget || !selectedHostID) return;
+    setInstalling(true);
+    try {
+      const response = await fetch(`/api/v1/hosts/${selectedHostID}/keys/${installTarget.id}/install`, { method: "POST" });
+      const result = await response.json() as { installed?: boolean; already_installed?: boolean; backup_path?: string; error?: string };
+      if (!response.ok) throw new Error(result.error ?? t.installFailed);
+      toast.success(result.already_installed ? t.alreadyInstalled : t.installed, { description: result.backup_path ? `${t.backup}: ${result.backup_path}` : undefined });
+      setInstallTarget(null);
+      setSelectedHostID("");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t.installFailed);
+    } finally { setInstalling(false); }
+  }
+
   async function copy(value: string, message: string) {
     try { await navigator.clipboard.writeText(value); toast.success(message); }
     catch { toast.error("Clipboard access is unavailable"); }
@@ -123,6 +148,7 @@ export function SSHKeyManager({ locale }: { locale: Locale }) {
                     <div className="flex min-w-0 items-center gap-2 rounded-md bg-muted/60 p-2"><code dir="ltr" className="min-w-0 flex-1 truncate text-[11px]">{key.fingerprint}</code><Button variant="ghost" size="icon-xs" aria-label={t.copy} onClick={() => void copy(key.fingerprint, t.copied)}><Copy /></Button></div>
                     <div className="flex items-center justify-between gap-2"><span className="text-xs text-muted-foreground">{t.public}</span><Button variant="ghost" size="xs" onClick={() => void copy(key.public_key, t.copied)}><Copy data-icon="inline-start" />{t.copy}</Button></div>
                     <code dir="ltr" className="block truncate rounded-md border bg-background p-2 text-[10px] text-muted-foreground">{key.public_key}</code>
+                    <Button variant="outline" size="sm" className="w-full" disabled={hosts.length === 0} onClick={() => { setInstallTarget(key); setSelectedHostID(""); }}><ShieldCheck data-icon="inline-start" />{t.install}</Button>
                     <p className="text-[11px] text-muted-foreground">{t.created}: {new Date(key.created_at).toLocaleDateString(locale === "ar" ? "ar" : "en")}</p>
                   </div>
                 </div>
@@ -162,6 +188,21 @@ export function SSHKeyManager({ locale }: { locale: Locale }) {
             <div className="flex items-center gap-2 text-xs text-muted-foreground"><Check className="size-4 text-primary" />{created.warning}</div>
           </div>}
           <DialogFooter><Button onClick={() => setCreated(null)}>{t.done}</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!installTarget} onOpenChange={(open) => { if (!open) setInstallTarget(null); }}>
+        <DialogContent dir={rtl ? "rtl" : "ltr"}>
+          <DialogHeader><DialogTitle>{t.installTitle}</DialogTitle><DialogDescription>{t.installDesc}</DialogDescription></DialogHeader>
+          <Field>
+            <FieldLabel>{t.targetHost}</FieldLabel>
+            <Select value={selectedHostID} onValueChange={(value) => setSelectedHostID(value ?? "")}>
+              <SelectTrigger><SelectValue placeholder={t.chooseHost} /></SelectTrigger>
+              <SelectContent>{hosts.map((host) => <SelectItem key={host.id} value={host.id}>{host.name} · {host.hostname}</SelectItem>)}</SelectContent>
+            </Select>
+            {hosts.length === 0 && <FieldDescription>{t.noHosts}</FieldDescription>}
+          </Field>
+          <DialogFooter><Button variant="outline" onClick={() => setInstallTarget(null)}>{t.cancel}</Button><Button disabled={!selectedHostID || installing} onClick={() => void installKey()}>{installing && <LoaderCircle className="animate-spin" />}{installing ? t.installing : t.installNow}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
 

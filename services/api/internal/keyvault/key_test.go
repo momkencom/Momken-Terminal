@@ -1,8 +1,13 @@
 package keyvault
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/pem"
 	"strings"
 	"testing"
+
+	"golang.org/x/crypto/ssh"
 )
 
 func TestGenerateEd25519ReturnsOpenSSHKeyAndFingerprint(t *testing.T) {
@@ -41,5 +46,30 @@ func TestImportPrivateKeyPreservesFingerprint(t *testing.T) {
 	}
 	if imported.Fingerprint != generated.Fingerprint {
 		t.Fatalf("fingerprint changed: %s != %s", imported.Fingerprint, generated.Fingerprint)
+	}
+	if _, err := ssh.ParsePrivateKey([]byte(imported.PrivateKey)); err != nil {
+		t.Fatalf("imported key should be normalized for SSH use: %v", err)
+	}
+}
+
+func TestImportUnlocksPassphraseProtectedKey(t *testing.T) {
+	_, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, err := ssh.MarshalPrivateKeyWithPassphrase(private, "protected", []byte("correct horse"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	protected := string(pem.EncodeToMemory(block))
+	if _, err := Import(protected, "wrong", "bad"); err == nil {
+		t.Fatal("expected wrong passphrase to fail")
+	}
+	imported, err := Import(protected, "correct horse", "unlocked")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ssh.ParsePrivateKey([]byte(imported.PrivateKey)); err != nil {
+		t.Fatalf("unlocked key should be usable without passphrase: %v", err)
 	}
 }

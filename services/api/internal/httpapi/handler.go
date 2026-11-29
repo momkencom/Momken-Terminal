@@ -39,6 +39,7 @@ func NewWithDB(db *sql.DB, encryptionKey []byte, userEmail string) http.Handler 
 		mux.HandleFunc("GET /api/v1/keys", h.listSSHKeys)
 		mux.HandleFunc("POST /api/v1/keys", h.createSSHKey)
 		mux.HandleFunc("DELETE /api/v1/keys/{id}", h.deleteSSHKey)
+		mux.HandleFunc("POST /api/v1/hosts/{id}/keys/{keyID}/install", h.installSSHKey)
 		mux.HandleFunc("POST /api/v1/hosts", h.createHost)
 		mux.HandleFunc("GET /api/v1/hosts/{id}/files", h.listRemoteFiles)
 		mux.HandleFunc("POST /api/v1/hosts/{id}/files/upload", h.uploadRemoteFile)
@@ -80,7 +81,7 @@ func (h *Handler) listHosts(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "local user is not initialized")
 		return
 	}
-	rows, err := h.db.QueryContext(r.Context(), `SELECT id::text, name, hostname, port, username, auth_type, COALESCE(array_to_json(tags)::text, '[]'), notes, created_at::text FROM hosts WHERE user_id = $1 ORDER BY name`, userID)
+	rows, err := h.db.QueryContext(r.Context(), `SELECT id::text, name, hostname, port, username, auth_type, COALESCE(ssh_key_id::text, ''), COALESCE(array_to_json(tags)::text, '[]'), notes, created_at::text FROM hosts WHERE user_id = $1 ORDER BY name`, userID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not load hosts")
 		return
@@ -90,7 +91,7 @@ func (h *Handler) listHosts(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var item hosts.Host
 		var tagsJSON string
-		if err := rows.Scan(&item.ID, &item.Name, &item.Hostname, &item.Port, &item.Username, &item.AuthType, &tagsJSON, &item.Notes, &item.CreatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.Name, &item.Hostname, &item.Port, &item.Username, &item.AuthType, &item.KeyID, &tagsJSON, &item.Notes, &item.CreatedAt); err != nil {
 			writeError(w, http.StatusInternalServerError, "could not read hosts")
 			return
 		}
@@ -127,6 +128,19 @@ func (h *Handler) createHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var keyID any
+	if input.AuthType == "vault_key" {
+		var exists bool
+		if err := h.db.QueryRowContext(r.Context(), `SELECT EXISTS (SELECT 1 FROM ssh_keys WHERE id = $1 AND user_id = $2)`, input.KeyID, userID).Scan(&exists); err != nil {
+			writeError(w, http.StatusInternalServerError, "could not verify selected SSH key")
+			return
+		}
+		if !exists {
+			writeError(w, http.StatusNotFound, "SSH key not found")
+			return
+		}
+		keyID = input.KeyID
+	}
 	var encrypted []byte
 	if input.Credential != "" {
 		sealed, err := secretbox.Encrypt(h.encryptionKey, input.Credential)
@@ -139,11 +153,11 @@ func (h *Handler) createHost(w http.ResponseWriter, r *http.Request) {
 	var item hosts.Host
 	var tagsJSON string
 	err = h.db.QueryRowContext(r.Context(), `
-		INSERT INTO hosts (user_id, name, hostname, port, username, auth_type, credential_ciphertext, notes)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-		RETURNING id::text, name, hostname, port, username, auth_type, COALESCE(array_to_json(tags)::text, '[]'), notes, created_at::text
-	`, userID, input.Name, input.Hostname, input.Port, input.Username, input.AuthType, encrypted, strings.TrimSpace(input.Notes)).
-		Scan(&item.ID, &item.Name, &item.Hostname, &item.Port, &item.Username, &item.AuthType, &tagsJSON, &item.Notes, &item.CreatedAt)
+		INSERT INTO hosts (user_id, name, hostname, port, username, auth_type, credential_ciphertext, notes, ssh_key_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		RETURNING id::text, name, hostname, port, username, auth_type, COALESCE(ssh_key_id::text, ''), COALESCE(array_to_json(tags)::text, '[]'), notes, created_at::text
+	`, userID, input.Name, input.Hostname, input.Port, input.Username, input.AuthType, encrypted, strings.TrimSpace(input.Notes), keyID).
+		Scan(&item.ID, &item.Name, &item.Hostname, &item.Port, &item.Username, &item.AuthType, &item.KeyID, &tagsJSON, &item.Notes, &item.CreatedAt)
 	if err != nil {
 		log.Printf("create host failed: %v", err)
 		writeError(w, http.StatusInternalServerError, "could not save host")
@@ -193,8 +207,9 @@ func (h *Handler) createTerminalSession(w http.ResponseWriter, r *http.Request) 
 	var host terminal.HostConfig
 	var encrypted []byte
 	err = h.db.QueryRowContext(r.Context(), `
-		SELECT hostname, port, username, auth_type, credential_ciphertext
-		FROM hosts WHERE id = $1 AND user_id = $2
+		SELECT h.hostname, h.port, h.username, h.auth_type, COALESCE(k.private_key_ciphertext, h.credential_ciphertext)
+		FROM hosts h LEFT JOIN ssh_keys k ON k.id = h.ssh_key_id AND k.user_id = h.user_id
+		WHERE h.id = $1 AND h.user_id = $2
 	`, input.HostID, userID).Scan(&host.Hostname, &host.Port, &host.Username, &host.AuthType, &encrypted)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "host not found")
@@ -423,7 +438,7 @@ func (h *Handler) ownedSSHHost(w http.ResponseWriter, r *http.Request) (terminal
 	}
 	var host terminal.HostConfig
 	var encrypted []byte
-	err = h.db.QueryRowContext(r.Context(), `SELECT hostname, port, username, auth_type, credential_ciphertext FROM hosts WHERE id = $1 AND user_id = $2`, r.PathValue("id"), userID).Scan(&host.Hostname, &host.Port, &host.Username, &host.AuthType, &encrypted)
+	err = h.db.QueryRowContext(r.Context(), `SELECT h.hostname, h.port, h.username, h.auth_type, COALESCE(k.private_key_ciphertext, h.credential_ciphertext) FROM hosts h LEFT JOIN ssh_keys k ON k.id = h.ssh_key_id AND k.user_id = h.user_id WHERE h.id = $1 AND h.user_id = $2`, r.PathValue("id"), userID).Scan(&host.Hostname, &host.Port, &host.Username, &host.AuthType, &encrypted)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "host not found")
 		return terminal.HostConfig{}, false
@@ -747,6 +762,15 @@ func (h *Handler) deleteSSHKey(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "local user is not initialized")
 		return
 	}
+	var inUse bool
+	if err := h.db.QueryRowContext(r.Context(), `SELECT EXISTS (SELECT 1 FROM hosts WHERE ssh_key_id = $1 AND user_id = $2)`, r.PathValue("id"), userID).Scan(&inUse); err != nil {
+		writeError(w, http.StatusInternalServerError, "could not verify SSH key usage")
+		return
+	}
+	if inUse {
+		writeError(w, http.StatusConflict, "SSH key is attached to a saved host; change that host authentication method before deleting the key")
+		return
+	}
 	result, err := h.db.ExecContext(r.Context(), `DELETE FROM ssh_keys WHERE id = $1 AND user_id = $2`, r.PathValue("id"), userID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not delete SSH key")
@@ -758,4 +782,35 @@ func (h *Handler) deleteSSHKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) installSSHKey(w http.ResponseWriter, r *http.Request) {
+	host, ok := h.ownedSSHHost(w, r)
+	if !ok {
+		return
+	}
+	userID, err := h.localUserID(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "local user is not initialized")
+		return
+	}
+	var publicKey, fingerprint string
+	err = h.db.QueryRowContext(r.Context(), `SELECT public_key, fingerprint FROM ssh_keys WHERE id = $1 AND user_id = $2`, r.PathValue("keyID"), userID).Scan(&publicKey, &fingerprint)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "SSH key not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not load SSH public key")
+		return
+	}
+	added, backupPath, err := h.sessions.InstallAuthorizedKey(r.Context(), host, publicKey)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"installed": added, "already_installed": !added,
+		"fingerprint": fingerprint, "backup_path": backupPath,
+	})
 }

@@ -198,7 +198,7 @@ func sshAuth(host HostConfig) (ssh.AuthMethod, net.Conn, error) {
 			return nil, nil, errors.New("SSH password is missing")
 		}
 		return ssh.Password(host.Credential), nil, nil
-	case "private_key":
+	case "private_key", "vault_key":
 		if host.Credential == "" {
 			return nil, nil, errors.New("SSH private key is missing")
 		}

@@ -40,11 +40,13 @@ type Host = {
   hostname: string;
   port: number;
   username: string;
-  auth_type: "password" | "private_key" | "agent";
+  auth_type: "password" | "private_key" | "agent" | "vault_key";
+  key_id?: string;
   notes: string;
   created_at: string;
 };
 
+type SSHKeyOption = { id: string; name: string; key_type: string; fingerprint: string };
 type Locale = "ar" | "en";
 type Section = "overview" | "hosts" | "terminal" | "files" | "databases" | "monitoring" | "tunnels" | "recordings" | "keys" | "agents" | "audit" | "settings";
 
@@ -69,7 +71,7 @@ const copy = {
     language: "العربية", appearance: "Toggle appearance", notifications: "Notifications",
     hostSaved: "SSH host saved", encryptedNotice: "Credentials are encrypted before storage.",
     hostName: "Host name", hostname: "Hostname or IP", port: "SSH port", username: "SSH username",
-    authMethod: "Authentication method", password: "Password", privateKey: "Private key", agent: "SSH agent",
+    authMethod: "Authentication method", password: "Password", privateKey: "Private key", agent: "SSH agent", vaultKey: "Saved SSH key", selectKey: "Select a saved key", noKeys: "No saved keys — create one in SSH Keys first",
     credential: "Credential", notes: "Notes", optional: "Optional", cancel: "Cancel", save: "Save host",
     saving: "Saving…", required: "This field is required", saveError: "Could not save host",
     statusSaved: "Saved", noSearch: "No hosts match your search.", pro: "Infrastructure workspace",
@@ -95,7 +97,7 @@ const copy = {
     language: "English", appearance: "تغيير المظهر", notifications: "الإشعارات",
     hostSaved: "تم حفظ خادم SSH", encryptedNotice: "يتم تشفير بيانات الاعتماد قبل تخزينها.",
     hostName: "اسم الخادم", hostname: "اسم المضيف أو IP", port: "منفذ SSH", username: "اسم مستخدم SSH",
-    authMethod: "طريقة المصادقة", password: "كلمة المرور", privateKey: "مفتاح خاص", agent: "وكيل SSH",
+    authMethod: "طريقة المصادقة", password: "كلمة المرور", privateKey: "مفتاح خاص", agent: "وكيل SSH", vaultKey: "مفتاح محفوظ", selectKey: "اختر مفتاحاً محفوظاً", noKeys: "لا توجد مفاتيح محفوظة — أنشئ مفتاحاً من قسم مفاتيح SSH أولاً",
     credential: "بيانات الاعتماد", notes: "ملاحظات", optional: "اختياري", cancel: "إلغاء", save: "حفظ الخادم",
     saving: "جارٍ الحفظ…", required: "هذا الحقل مطلوب", saveError: "تعذر حفظ الخادم",
     statusSaved: "محفوظ", noSearch: "لا توجد خوادم تطابق البحث.", pro: "مساحة البنية التحتية",
@@ -122,6 +124,8 @@ export default function Home() {
   const [locale, setLocale] = useState<Locale>("ar");
   const [section, setSection] = useState<Section>("overview");
   const [hosts, setHosts] = useState<Host[]>([]);
+  const [sshKeys, setSSHKeys] = useState<SSHKeyOption[]>([]);
+  const [selectedKeyID, setSelectedKeyID] = useState("");
   const [loadingHosts, setLoadingHosts] = useState(true);
   const [query, setQuery] = useState("");
   const [showAddHost, setShowAddHost] = useState(false);
@@ -135,6 +139,10 @@ export default function Home() {
 
   useEffect(() => {
     let cancelled = false;
+    fetch("/api/v1/keys", { cache: "no-store" })
+      .then((response) => response.ok ? response.json() as Promise<SSHKeyOption[]> : [])
+      .then((items) => { if (!cancelled) setSSHKeys(items); })
+      .catch(() => { if (!cancelled) setSSHKeys([]); });
     fetch("/api/v1/hosts", { cache: "no-store" })
       .then((response) => {
         if (!response.ok) throw new Error("API unavailable");
@@ -172,7 +180,8 @@ export default function Home() {
       port: Number(form.get("port") ?? 22),
       username: String(form.get("username") ?? ""),
       auth_type: authType,
-      credential: authType === "agent" ? "" : String(form.get("credential") ?? ""),
+      key_id: authType === "vault_key" ? selectedKeyID : "",
+      credential: authType === "agent" || authType === "vault_key" ? "" : String(form.get("credential") ?? ""),
       notes: String(form.get("notes") ?? ""),
     };
     try {
@@ -185,6 +194,8 @@ export default function Home() {
       if (!response.ok) throw new Error(result.error ?? t.saveError);
       setHosts((current) => [...current, result as Host]);
       setShowAddHost(false);
+      setSelectedKeyID("");
+      setAuthType("password");
       toast.success(t.hostSaved, { description: t.encryptedNotice });
     } catch (error) {
       const message = error instanceof Error ? error.message : t.saveError;
@@ -421,10 +432,21 @@ export default function Home() {
                     <SelectItem value="password">{t.password}</SelectItem>
                     <SelectItem value="private_key">{t.privateKey}</SelectItem>
                     <SelectItem value="agent">{t.agent}</SelectItem>
+                    <SelectItem value="vault_key">{t.vaultKey}</SelectItem>
                   </SelectContent>
                 </Select>
               </Field>
-              {authType !== "agent" && <Field>
+              {authType === "vault_key" && <Field>
+                <FieldLabel>{t.selectKey}</FieldLabel>
+                <Select value={selectedKeyID} onValueChange={(value) => setSelectedKeyID(value ?? "")}>
+                  <SelectTrigger><SelectValue placeholder={t.selectKey} /></SelectTrigger>
+                  <SelectContent>
+                    {sshKeys.map((key) => <SelectItem key={key.id} value={key.id}>{key.name} · {key.key_type}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+                {sshKeys.length === 0 && <FieldDescription>{t.noKeys}</FieldDescription>}
+              </Field>}
+              {authType !== "agent" && authType !== "vault_key" && <Field>
                 <FieldLabel htmlFor="host-credential">{t.credential}</FieldLabel>
                 {authType === "private_key"
                   ? <Textarea id="host-credential" name="credential" required rows={5} placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" className="font-mono text-xs" />
@@ -439,7 +461,7 @@ export default function Home() {
             </FieldGroup>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setShowAddHost(false)}>{t.cancel}</Button>
-              <Button type="submit" disabled={savingHost}>{savingHost ? t.saving : t.save}</Button>
+              <Button type="submit" disabled={savingHost || (authType === "vault_key" && !selectedKeyID)}>{savingHost ? t.saving : t.save}</Button>
             </DialogFooter>
           </form>
         </DialogContent>

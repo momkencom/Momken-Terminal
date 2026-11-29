@@ -11,6 +11,7 @@ type HostInput struct {
 	Port       int    `json:"port"`
 	Username   string `json:"username"`
 	AuthType   string `json:"auth_type"`
+	KeyID      string `json:"key_id"`
 	Credential string `json:"credential"`
 	Notes      string `json:"notes"`
 }
@@ -30,15 +31,25 @@ func (in *HostInput) Validate() error {
 	}
 	switch in.AuthType {
 	case "password", "private_key":
+		if in.KeyID != "" {
+			return errors.New("key_id is only valid for vault_key authentication")
+		}
 		if strings.TrimSpace(in.Credential) == "" {
 			return errors.New("credential is required for this authentication method")
 		}
+	case "vault_key":
+		if strings.TrimSpace(in.KeyID) == "" || in.Credential != "" {
+			return errors.New("vault_key authentication requires key_id and does not accept inline credentials")
+		}
 	case "agent":
+		if in.KeyID != "" {
+			return errors.New("key_id is only valid for vault_key authentication")
+		}
 		if in.Credential != "" {
 			return errors.New("agent authentication does not accept a credential")
 		}
 	default:
-		return errors.New("auth_type must be password, private_key or agent")
+		return errors.New("auth_type must be password, private_key, vault_key or agent")
 	}
 	return nil
 }
@@ -50,6 +61,7 @@ type Host struct {
 	Port      int      `json:"port"`
 	Username  string   `json:"username"`
 	AuthType  string   `json:"auth_type"`
+	KeyID     string   `json:"key_id,omitempty"`
 	Tags      []string `json:"tags"`
 	Notes     string   `json:"notes"`
 	CreatedAt string   `json:"created_at"`
