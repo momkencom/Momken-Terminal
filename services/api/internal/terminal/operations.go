@@ -40,7 +40,7 @@ func (m *Manager) openSFTP(ctx context.Context, host HostConfig) (*sftp.Client, 
 	if host.Hostname == "" || host.Username == "" || host.Port < 1 || host.Port > 65535 {
 		return nil, nil, errors.New("invalid SSH host configuration")
 	}
-	callback, err := m.hostKeyCallback()
+	callback, err := m.hostKeyCallback(host.TrustedHostKey)
 	if err != nil {
 		return nil, nil, err
 	}

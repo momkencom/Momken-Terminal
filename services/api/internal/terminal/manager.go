@@ -20,11 +20,12 @@ import (
 )
 
 type HostConfig struct {
-	Hostname   string
-	Port       int
-	Username   string
-	AuthType   string
-	Credential string
+	Hostname       string
+	Port           int
+	Username       string
+	AuthType       string
+	Credential     string
+	TrustedHostKey []byte
 }
 
 type Manager struct {
@@ -69,7 +70,7 @@ func (m *Manager) Start(ctx context.Context, id string, host HostConfig, size Di
 	if host.Hostname == "" || host.Username == "" || host.Port < 1 || host.Port > 65535 {
 		return nil, errors.New("invalid SSH host configuration")
 	}
-	callback, err := m.hostKeyCallback()
+	callback, err := m.hostKeyCallback(host.TrustedHostKey)
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +178,10 @@ func (m *Manager) Start(ctx context.Context, id string, host HostConfig, size Di
 	return active, nil
 }
 
-func (m *Manager) hostKeyCallback() (ssh.HostKeyCallback, error) {
+func (m *Manager) hostKeyCallback(pinned []byte) (ssh.HostKeyCallback, error) {
+	if len(pinned) > 0 {
+		return PinnedHostKeyCallback(pinned)
+	}
 	if m.knownHosts == "" {
 		return nil, errors.New("SSH known_hosts path is not configured")
 	}
@@ -320,7 +324,7 @@ func (m *Manager) ListFiles(ctx context.Context, host HostConfig, remotePath str
 	if err != nil {
 		return nil, "", err
 	}
-	callback, err := m.hostKeyCallback()
+	callback, err := m.hostKeyCallback(host.TrustedHostKey)
 	if err != nil {
 		return nil, "", err
 	}

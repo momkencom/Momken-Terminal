@@ -12,6 +12,7 @@ import { toast } from "sonner";
 import { TerminalWorkspace } from "@/components/terminal-workspace";
 import { FileBrowser } from "@/components/file-browser";
 import { SSHKeyManager } from "@/components/ssh-key-manager";
+import { HostKeyManager } from "@/components/host-key-manager";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -44,6 +45,7 @@ type Host = {
   key_id?: string;
   notes: string;
   created_at: string;
+  trusted_host_key_fingerprint?: string;
 };
 
 type SSHKeyOption = { id: string; name: string; key_type: string; fingerprint: string };
@@ -383,6 +385,7 @@ export default function Home() {
                 </CardHeader>
                 <CardContent>
                   <HostsTable hosts={filteredHosts} loading={loadingHosts} locale={locale} emptyAction={() => setShowAddHost(true)} />
+                  <div className="mt-5"><HostKeyManager hosts={filteredHosts.map((host) => ({ ...host, trusted_host_key_fingerprint: host.trusted_host_key_fingerprint }))} locale={locale} /></div>
                 </CardContent>
               </Card>
             ) : section === "terminal" ? (

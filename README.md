@@ -25,7 +25,7 @@ A self-hostable, web-first infrastructure workspace inspired by modern SSH clien
 
 1. Copy `.env.example` to `.env` and set a random PostgreSQL password plus a 32-byte encryption key (`openssl rand -hex 32`). Keep `.env` private; it is git-ignored.
 2. Start PostgreSQL 17 on `127.0.0.1:5433` (the development server uses an isolated `momken-terminal-postgres` container and `momken-terminal-pgdata` volume).
-3. Apply migrations in order: `services/api/migrations/001_initial.sql`, then `services/api/migrations/002_ssh_keys.sql`, then `services/api/migrations/003_host_vault_keys.sql`.
+3. Apply migrations in order: `services/api/migrations/001_initial.sql`, then `services/api/migrations/002_ssh_keys.sql`, then `services/api/migrations/003_host_vault_keys.sql`, then `services/api/migrations/004_host_key_pins.sql`.
 4. Start the API: `cd services/api && go run ./cmd/api`.
 5. Start the web app: `cd apps/web && npm install && npm run dev`.
 
@@ -72,3 +72,8 @@ The SSH Keys workspace can generate Ed25519 OpenSSH keys or import an existing O
 Saved hosts can use a key directly from the SSH key vault. The host stores only a foreign-key reference to the vault record; the API decrypts the private key server-side for SSH and SFTP operations. Passphrase-protected imports are unlocked during import and normalized to an unencrypted OpenSSH key before the server-side AES-256-GCM encryption step, so the passphrase itself is never stored. A vault key cannot be deleted while a saved host references it.
 
 The SSH Keys workspace can explicitly install a selected public key on a selected saved host. This action connects using that host's configured authentication method, verifies its host key against strict `known_hosts`, creates or secures `~/.ssh` (0700), avoids duplicate key entries, writes `authorized_keys` with 0600 permissions, and preserves the previous file in a timestamped `authorized_keys.momken-backup-*` file before replacement. Existing files larger than 1 MiB are refused. No key is deployed automatically. This remote deployment path still requires a reachable SSH/SFTP server with its host key already trusted; no external host is implicitly trusted or modified.
+
+
+### SSH host identity
+
+Saved hosts can be probed for their SSH public host key without authenticating. The returned SHA256 fingerprint must be compared with a value supplied by the server administrator through an independent channel before explicitly trusting it in the Hosts screen. The API stores the exact public key per host and verifies it on terminal and SFTP connections; a changed or missing pin fails closed. Removing trust blocks SSH/SFTP until a new key is independently verified and trusted. Probing alone never trusts a key.

@@ -55,14 +55,15 @@ func (in *HostInput) Validate() error {
 }
 
 type Host struct {
-	ID        string   `json:"id"`
-	Name      string   `json:"name"`
-	Hostname  string   `json:"hostname"`
-	Port      int      `json:"port"`
-	Username  string   `json:"username"`
-	AuthType  string   `json:"auth_type"`
-	KeyID     string   `json:"key_id,omitempty"`
-	Tags      []string `json:"tags"`
-	Notes     string   `json:"notes"`
-	CreatedAt string   `json:"created_at"`
+	ID                        string   `json:"id"`
+	Name                      string   `json:"name"`
+	Hostname                  string   `json:"hostname"`
+	Port                      int      `json:"port"`
+	Username                  string   `json:"username"`
+	AuthType                  string   `json:"auth_type"`
+	KeyID                     string   `json:"key_id,omitempty"`
+	Tags                      []string `json:"tags"`
+	Notes                     string   `json:"notes"`
+	CreatedAt                 string   `json:"created_at"`
+	TrustedHostKeyFingerprint string   `json:"trusted_host_key_fingerprint,omitempty"`
 }

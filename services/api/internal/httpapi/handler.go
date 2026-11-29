@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +19,7 @@ import (
 	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/keyvault"
 	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/secretbox"
 	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/terminal"
+	"golang.org/x/crypto/ssh"
 )
 
 type Handler struct {
@@ -41,6 +43,9 @@ func NewWithDB(db *sql.DB, encryptionKey []byte, userEmail string) http.Handler 
 		mux.HandleFunc("DELETE /api/v1/keys/{id}", h.deleteSSHKey)
 		mux.HandleFunc("POST /api/v1/hosts/{id}/keys/{keyID}/install", h.installSSHKey)
 		mux.HandleFunc("POST /api/v1/hosts", h.createHost)
+		mux.HandleFunc("POST /api/v1/hosts/{id}/host-key/probe", h.probeHostKey)
+		mux.HandleFunc("PUT /api/v1/hosts/{id}/host-key/trust", h.trustHostKey)
+		mux.HandleFunc("DELETE /api/v1/hosts/{id}/host-key", h.untrustHostKey)
 		mux.HandleFunc("GET /api/v1/hosts/{id}/files", h.listRemoteFiles)
 		mux.HandleFunc("POST /api/v1/hosts/{id}/files/upload", h.uploadRemoteFile)
 		mux.HandleFunc("GET /api/v1/hosts/{id}/files/download", h.downloadRemoteFile)
@@ -81,7 +86,7 @@ func (h *Handler) listHosts(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "local user is not initialized")
 		return
 	}
-	rows, err := h.db.QueryContext(r.Context(), `SELECT id::text, name, hostname, port, username, auth_type, COALESCE(ssh_key_id::text, ''), COALESCE(array_to_json(tags)::text, '[]'), notes, created_at::text FROM hosts WHERE user_id = $1 ORDER BY name`, userID)
+	rows, err := h.db.QueryContext(r.Context(), `SELECT id::text, name, hostname, port, username, auth_type, COALESCE(ssh_key_id::text, ''), COALESCE(array_to_json(tags)::text, '[]'), notes, created_at::text, COALESCE(trusted_host_key_fingerprint, '') FROM hosts WHERE user_id = $1 ORDER BY name`, userID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not load hosts")
 		return
@@ -91,7 +96,7 @@ func (h *Handler) listHosts(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var item hosts.Host
 		var tagsJSON string
-		if err := rows.Scan(&item.ID, &item.Name, &item.Hostname, &item.Port, &item.Username, &item.AuthType, &item.KeyID, &tagsJSON, &item.Notes, &item.CreatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.Name, &item.Hostname, &item.Port, &item.Username, &item.AuthType, &item.KeyID, &tagsJSON, &item.Notes, &item.CreatedAt, &item.TrustedHostKeyFingerprint); err != nil {
 			writeError(w, http.StatusInternalServerError, "could not read hosts")
 			return
 		}
@@ -438,7 +443,7 @@ func (h *Handler) ownedSSHHost(w http.ResponseWriter, r *http.Request) (terminal
 	}
 	var host terminal.HostConfig
 	var encrypted []byte
-	err = h.db.QueryRowContext(r.Context(), `SELECT h.hostname, h.port, h.username, h.auth_type, COALESCE(k.private_key_ciphertext, h.credential_ciphertext) FROM hosts h LEFT JOIN ssh_keys k ON k.id = h.ssh_key_id AND k.user_id = h.user_id WHERE h.id = $1 AND h.user_id = $2`, r.PathValue("id"), userID).Scan(&host.Hostname, &host.Port, &host.Username, &host.AuthType, &encrypted)
+	err = h.db.QueryRowContext(r.Context(), `SELECT h.hostname, h.port, h.username, h.auth_type, COALESCE(k.private_key_ciphertext, h.credential_ciphertext), h.trusted_host_key FROM hosts h LEFT JOIN ssh_keys k ON k.id = h.ssh_key_id AND k.user_id = h.user_id WHERE h.id = $1 AND h.user_id = $2`, r.PathValue("id"), userID).Scan(&host.Hostname, &host.Port, &host.Username, &host.AuthType, &encrypted, &host.TrustedHostKey)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "host not found")
 		return terminal.HostConfig{}, false
@@ -813,4 +818,87 @@ func (h *Handler) installSSHKey(w http.ResponseWriter, r *http.Request) {
 		"installed": added, "already_installed": !added,
 		"fingerprint": fingerprint, "backup_path": backupPath,
 	})
+}
+
+type trustHostKeyInput struct {
+	PublicKey   string `json:"public_key"`
+	Fingerprint string `json:"fingerprint"`
+}
+
+func (h *Handler) probeHostKey(w http.ResponseWriter, r *http.Request) {
+	if _, ok := h.ownedSSHHost(w, r); !ok {
+		return
+	}
+	var hostname, username string
+	var port int
+	if err := h.db.QueryRowContext(r.Context(), `SELECT hostname, port, username FROM hosts WHERE id = $1 AND user_id = (SELECT id FROM users WHERE email = $2)`, r.PathValue("id"), h.userEmail).Scan(&hostname, &port, &username); err != nil {
+		writeError(w, http.StatusNotFound, "host not found")
+		return
+	}
+	key, err := h.sessions.ProbeHostKey(r.Context(), hostname, port, username)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, "could not retrieve SSH host key; verify network access and server identity")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"algorithm": key.Type(), "fingerprint": terminal.HostKeyFingerprint(key), "public_key": base64.StdEncoding.EncodeToString(key.Marshal()), "status": "untrusted"})
+}
+
+func (h *Handler) trustHostKey(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	var input trustHostKeyInput
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&input); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid host key payload")
+		return
+	}
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		writeError(w, http.StatusBadRequest, "request must contain one JSON object")
+		return
+	}
+	keyBytes, err := base64.StdEncoding.DecodeString(input.PublicKey)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid public key encoding")
+		return
+	}
+	key, err := ssh.ParsePublicKey(keyBytes)
+	if err != nil || terminal.HostKeyFingerprint(key) != input.Fingerprint {
+		writeError(w, http.StatusBadRequest, "public key and fingerprint do not match")
+		return
+	}
+	userID, err := h.localUserID(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "local user is not initialized")
+		return
+	}
+	result, err := h.db.ExecContext(r.Context(), `UPDATE hosts SET trusted_host_key = $1, trusted_host_key_fingerprint = $2, host_key_trusted_at = now() WHERE id = $3 AND user_id = $4`, key.Marshal(), input.Fingerprint, r.PathValue("id"), userID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not trust SSH host key")
+		return
+	}
+	count, _ := result.RowsAffected()
+	if count == 0 {
+		writeError(w, http.StatusNotFound, "host not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"fingerprint": input.Fingerprint, "status": "trusted"})
+}
+
+func (h *Handler) untrustHostKey(w http.ResponseWriter, r *http.Request) {
+	userID, err := h.localUserID(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "local user is not initialized")
+		return
+	}
+	result, err := h.db.ExecContext(r.Context(), `UPDATE hosts SET trusted_host_key = NULL, trusted_host_key_fingerprint = NULL, host_key_trusted_at = NULL WHERE id = $1 AND user_id = $2`, r.PathValue("id"), userID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not remove host key trust")
+		return
+	}
+	count, _ := result.RowsAffected()
+	if count == 0 {
+		writeError(w, http.StatusNotFound, "host not found")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
