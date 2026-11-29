@@ -35,3 +35,16 @@ The API defaults to `127.0.0.1:8081`; Next.js proxies `/api/*` to it. The curren
 
 - API: `cd services/api && go test ./...`
 - Web: `cd apps/web && npm run lint && npm run build`
+
+## Interactive SSH terminal
+
+The terminal module creates a real remote PTY over SSH and streams output to xterm.js using an SSE output stream plus bounded HTTP input/resize requests. Session records are persisted in PostgreSQL; active SSH connections are held in the API process and close when the browser stream disconnects or the user disconnects.
+
+Before connecting to a host, verify its SSH host key out-of-band and add it to the API server's known_hosts file. Do not trust an unverified key scan. Example workflow:
+
+1. Obtain the expected host-key fingerprint from the server administrator or another trusted channel.
+2. Compare it with `ssh-keyscan -p 22 HOST | ssh-keygen -lf -`.
+3. Only after the fingerprint matches, add the host key: `ssh-keyscan -H -p 22 HOST >> /home/barakanid/.ssh/known_hosts`.
+4. Set `SSH_KNOWN_HOSTS` in the API environment if using a different file path.
+
+Password and unencrypted private-key authentication are supported. SSH agent authentication is supported when the API process has a valid `SSH_AUTH_SOCK`. Encrypted private keys need to be unlocked before use. Host-key verification is strict; unknown or changed keys are rejected.

@@ -5,10 +5,11 @@ import {
   Activity, ArrowDownUp, ArrowUpRight, Bell, ChevronDown, Clock3,
   Command, Database, Folder, Globe2, KeyRound, LayoutDashboard,
   LifeBuoy, Monitor, Moon, Plus, Search, Server, Settings2, ShieldCheck,
-  Sun, TerminalSquare, Wifi,
+  Sun, TerminalSquare,
 } from "lucide-react";
 import { useTheme } from "next-themes";
 import { toast } from "sonner";
+import { TerminalWorkspace } from "@/components/terminal-workspace";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -126,7 +127,6 @@ export default function Home() {
   const [savingHost, setSavingHost] = useState(false);
   const [hostError, setHostError] = useState("");
   const [apiOnline, setApiOnline] = useState(false);
-  const [selectedHost, setSelectedHost] = useState("");
   const { resolvedTheme, setTheme } = useTheme();
   const t = copy[locale];
   const isRTL = locale === "ar";
@@ -373,33 +373,7 @@ export default function Home() {
                 </CardContent>
               </Card>
             ) : section === "terminal" ? (
-              <Card>
-                <CardHeader>
-                  <CardTitle>{t.terminalTitle}</CardTitle>
-                  <CardDescription>{t.terminalDesc}</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  <Field className="max-w-md">
-                    <FieldLabel>{t.chooseHost}</FieldLabel>
-                    <Select value={selectedHost} onValueChange={(value) => setSelectedHost(value ?? "")}>
-                      <SelectTrigger><SelectValue placeholder={t.selectPlaceholder} /></SelectTrigger>
-                      <SelectContent>
-                        {hosts.map((host) => <SelectItem key={host.id} value={host.id}>{host.name} · {host.hostname}</SelectItem>)}
-                      </SelectContent>
-                    </Select>
-                  </Field>
-                  <div className="rounded-xl border bg-zinc-950 p-4 font-mono text-xs text-zinc-300">
-                    <div className="mb-4 flex items-center gap-2 border-b border-white/10 pb-3 text-zinc-400"><span className="size-2 rounded-full bg-red-400" /><span className="size-2 rounded-full bg-yellow-400" /><span className="size-2 rounded-full bg-green-400" /><span className="ms-2">momken-terminal</span></div>
-                    <p className="text-emerald-400">Momken Terminal · SSH workspace</p>
-                    <p className="mt-2 text-zinc-500">{t.comingDesc}</p>
-                    <p className="mt-4 text-zinc-400">Select a host to prepare a session<span className="animate-pulse">_</span></p>
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <Badge variant="outline"><Wifi className="me-1 size-3" />{t.comingSoon}</Badge>
-                    <Button disabled={!selectedHost} onClick={() => toast.info(t.comingDesc)}>{t.startTerminal}<ArrowUpRight data-icon="inline-end" /></Button>
-                  </div>
-                </CardContent>
-              </Card>
+              <TerminalWorkspace hosts={hosts} locale={locale} onAddHost={() => setShowAddHost(true)} />
             ) : (
               <Card className="flex min-h-[360px] flex-col items-center justify-center text-center">
                 <CardContent className="flex max-w-md flex-col items-center gap-3 pt-10">

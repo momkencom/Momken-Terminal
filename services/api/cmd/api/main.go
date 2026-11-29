@@ -33,6 +33,9 @@ func main() {
 	if err := db.Ping(); err != nil {
 		log.Fatalf("database connection failed: %v", err)
 	}
+	if _, err := db.Exec(`UPDATE terminal_sessions SET state = 'closed', ended_at = COALESCE(ended_at, now()) WHERE state IN ('connecting', 'active')`); err != nil {
+		log.Fatalf("could not recover stale terminal sessions: %v", err)
+	}
 
 	addr := os.Getenv("API_ADDR")
 	if addr == "" {

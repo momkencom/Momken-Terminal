@@ -5,31 +5,40 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"os"
 	"strings"
 
 	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/hosts"
 	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/secretbox"
+	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/terminal"
 )
 
 type Handler struct {
 	db            *sql.DB
 	encryptionKey []byte
 	userEmail     string
+	sessions      *terminal.Manager
 }
 
 func New() http.Handler { return NewWithDB(nil, nil, "") }
 
 func NewWithDB(db *sql.DB, encryptionKey []byte, userEmail string) http.Handler {
-	h := &Handler{db: db, encryptionKey: encryptionKey, userEmail: userEmail}
+	h := &Handler{db: db, encryptionKey: encryptionKey, userEmail: userEmail, sessions: terminal.NewManager(os.Getenv("SSH_KNOWN_HOSTS"))}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", h.health)
 	mux.HandleFunc("GET /api/v1", h.info)
 	if db != nil {
 		mux.HandleFunc("GET /api/v1/hosts", h.listHosts)
 		mux.HandleFunc("POST /api/v1/hosts", h.createHost)
+		mux.HandleFunc("POST /api/v1/terminal/sessions", h.createTerminalSession)
+		mux.HandleFunc("GET /api/v1/terminal/sessions/{id}/stream", h.terminalStream)
+		mux.HandleFunc("POST /api/v1/terminal/sessions/{id}/input", h.terminalInput)
+		mux.HandleFunc("POST /api/v1/terminal/sessions/{id}/resize", h.terminalResize)
+		mux.HandleFunc("DELETE /api/v1/terminal/sessions/{id}", h.closeTerminalSession)
 	}
 	return securityHeaders(mux)
 }
@@ -128,6 +137,248 @@ func (h *Handler) createHost(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = json.Unmarshal([]byte(tagsJSON), &item.Tags)
 	writeJSON(w, http.StatusCreated, item)
+}
+
+type createTerminalInput struct {
+	HostID string `json:"host_id"`
+	Cols   int    `json:"cols"`
+	Rows   int    `json:"rows"`
+}
+
+type terminalInput struct {
+	Data string `json:"data"`
+}
+
+func (h *Handler) createTerminalSession(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	var input createTerminalInput
+	if err := decoder.Decode(&input); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid terminal session payload")
+		return
+	}
+	if strings.TrimSpace(input.HostID) == "" {
+		writeError(w, http.StatusBadRequest, "host_id is required")
+		return
+	}
+	size := terminal.Dimensions{Cols: input.Cols, Rows: input.Rows}
+	if input.Cols == 0 && input.Rows == 0 {
+		size = terminal.Dimensions{Cols: 120, Rows: 36}
+	}
+	if err := size.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	userID, err := h.localUserID(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "local user is not initialized")
+		return
+	}
+
+	var host terminal.HostConfig
+	var encrypted []byte
+	err = h.db.QueryRowContext(r.Context(), `
+		SELECT hostname, port, username, auth_type, credential_ciphertext
+		FROM hosts WHERE id = $1 AND user_id = $2
+	`, input.HostID, userID).Scan(&host.Hostname, &host.Port, &host.Username, &host.AuthType, &encrypted)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "host not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not load SSH host")
+		return
+	}
+	if len(encrypted) > 0 {
+		host.Credential, err = secretbox.Decrypt(h.encryptionKey, string(encrypted))
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "stored SSH credential could not be decrypted")
+			return
+		}
+	} else if host.AuthType != "agent" {
+		writeError(w, http.StatusUnprocessableEntity, "SSH credentials are missing for this host")
+		return
+	}
+
+	var sessionID string
+	err = h.db.QueryRowContext(r.Context(), `
+		INSERT INTO terminal_sessions (user_id, host_id, state)
+		VALUES ($1, $2, 'connecting')
+		RETURNING id::text
+	`, userID, input.HostID).Scan(&sessionID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not create terminal session")
+		return
+	}
+
+	active, err := h.sessions.Start(r.Context(), sessionID, host, size)
+	if err != nil {
+		_, _ = h.db.ExecContext(r.Context(), `UPDATE terminal_sessions SET state = 'failed', ended_at = now() WHERE id = $1`, sessionID)
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	_, _ = h.db.ExecContext(r.Context(), `UPDATE terminal_sessions SET state = 'active' WHERE id = $1`, sessionID)
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"id":         active.ID(),
+		"status":     "active",
+		"stream_url": "/api/v1/terminal/sessions/" + active.ID() + "/stream",
+	})
+}
+
+func (h *Handler) terminalStream(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !h.ownsTerminalSession(w, r, id) {
+		return
+	}
+	active, ok := h.sessions.Get(id)
+	if !ok {
+		writeError(w, http.StatusGone, "terminal session is no longer active")
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeError(w, http.StatusInternalServerError, "streaming is not supported")
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache, no-transform")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, "retry: 1500\n\n")
+	flusher.Flush()
+
+	finished := false
+	defer func() {
+		if !finished {
+			h.sessions.Close(id)
+			h.markTerminalClosed(id)
+		}
+	}()
+	for {
+		select {
+		case chunk := <-active.Output():
+			if err := writeSSE(w, flusher, map[string]string{"type": "output", "data": string(chunk)}); err != nil {
+				return
+			}
+		case <-active.Done():
+			for {
+				select {
+				case chunk := <-active.Output():
+					if err := writeSSE(w, flusher, map[string]string{"type": "output", "data": string(chunk)}); err != nil {
+						return
+					}
+				default:
+					_ = writeSSE(w, flusher, map[string]string{"type": "exit"})
+					finished = true
+					h.markTerminalClosed(id)
+					return
+				}
+			}
+		case <-r.Context().Done():
+			return
+		}
+	}
+}
+
+func (h *Handler) terminalInput(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !h.ownsTerminalSession(w, r, id) {
+		return
+	}
+	active, ok := h.sessions.Get(id)
+	if !ok {
+		writeError(w, http.StatusGone, "terminal session is no longer active")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 20<<10)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	var input terminalInput
+	if err := decoder.Decode(&input); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid terminal input")
+		return
+	}
+	if len(input.Data) > 16<<10 {
+		writeError(w, http.StatusRequestEntityTooLarge, "terminal input chunk is too large")
+		return
+	}
+	if err := active.WriteInput([]byte(input.Data)); err != nil {
+		writeError(w, http.StatusGone, "terminal session is no longer writable")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) terminalResize(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !h.ownsTerminalSession(w, r, id) {
+		return
+	}
+	active, ok := h.sessions.Get(id)
+	if !ok {
+		writeError(w, http.StatusGone, "terminal session is no longer active")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	var size terminal.Dimensions
+	if err := decoder.Decode(&size); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid terminal dimensions")
+		return
+	}
+	if err := active.Resize(size); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) closeTerminalSession(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !h.ownsTerminalSession(w, r, id) {
+		return
+	}
+	h.sessions.Close(id)
+	h.markTerminalClosed(id)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) ownsTerminalSession(w http.ResponseWriter, r *http.Request, id string) bool {
+	userID, err := h.localUserID(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "local user is not initialized")
+		return false
+	}
+	var exists bool
+	err = h.db.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM terminal_sessions WHERE id = $1 AND user_id = $2)`, id, userID).Scan(&exists)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not verify terminal session")
+		return false
+	}
+	if !exists {
+		writeError(w, http.StatusNotFound, "terminal session not found")
+		return false
+	}
+	return true
+}
+
+func (h *Handler) markTerminalClosed(id string) {
+	_, _ = h.db.Exec(`UPDATE terminal_sessions SET state = 'closed', ended_at = COALESCE(ended_at, now()) WHERE id = $1 AND state <> 'closed'`, id)
+}
+
+func writeSSE(w io.Writer, flusher http.Flusher, value any) error {
+	payload, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(w, "data: %s\n\n", payload); err != nil {
+		return err
+	}
+	flusher.Flush()
+	return nil
 }
 
 func writeError(w http.ResponseWriter, status int, message string) {
