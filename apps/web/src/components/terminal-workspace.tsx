@@ -7,6 +7,7 @@ import { AlertCircle, CheckCircle2, CircleStop, Plug, Plus, RefreshCw, TerminalS
 import { toast } from "sonner";
 import { addTerminalTab, closeTerminalTab, type TerminalTab } from "@/lib/terminal-tabs";
 import { parseTerminalWorkspace, serializeTerminalWorkspace, TERMINAL_WORKSPACE_STORAGE_KEY } from "@/lib/terminal-workspace";
+import { TerminalSessionHistory } from "@/components/terminal-session-history";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -340,13 +341,13 @@ export function TerminalWorkspace({ hosts, locale, onAddHost }: { hosts: HostOpt
     catch { toast.error(locale === "ar" ? "تعذر حفظ ترتيب الطرفيات محلياً" : "Could not save terminal layout locally"); }
   }, [tabs, activeId, restored, locale]);
 
-  function addTab() {
+  function addTab(preferredHostId?: string, preferredHostName?: string) {
     if (tabs.length >= 8) {
       toast.error(locale === "ar" ? "الحد الأقصى 8 جلسات طرفية" : "You can open up to 8 terminal tabs");
       return;
     }
-    const host = hosts[0];
-    const tab: TerminalTab = { id: crypto.randomUUID(), hostId: host?.id ?? "", label: host?.name ?? (locale === "ar" ? "طرفية جديدة" : "New terminal") };
+    const host = hosts.find((item) => item.id === preferredHostId) ?? hosts[0];
+    const tab: TerminalTab = { id: crypto.randomUUID(), hostId: host?.id ?? preferredHostId ?? "", label: host?.name ?? preferredHostName ?? (locale === "ar" ? "طرفية جديدة" : "New terminal") };
     setTabs((current) => addTerminalTab(current, tab));
     setActiveId(tab.id);
   }
@@ -361,6 +362,7 @@ export function TerminalWorkspace({ hosts, locale, onAddHost }: { hosts: HostOpt
 
   return (
     <div className="space-y-3">
+      <TerminalSessionHistory locale={locale} onReopen={(hostId, hostName) => addTab(hostId, hostName)} />
       <div className="flex items-center gap-2 overflow-x-auto rounded-xl border bg-card p-2">
         <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           {tabs.map((tab, index) => (
@@ -375,7 +377,7 @@ export function TerminalWorkspace({ hosts, locale, onAddHost }: { hosts: HostOpt
             </div>
           ))}
         </div>
-        <Button size="icon" variant="outline" onClick={addTab} disabled={tabs.length >= 8} aria-label={locale === "ar" ? "فتح طرفية جديدة" : "New terminal tab"}>
+        <Button size="icon" variant="outline" onClick={() => addTab()} disabled={tabs.length >= 8} aria-label={locale === "ar" ? "فتح طرفية جديدة" : "New terminal tab"}>
           <Plus className="size-4" />
         </Button>
       </div>
@@ -383,7 +385,7 @@ export function TerminalWorkspace({ hosts, locale, onAddHost }: { hosts: HostOpt
         <Card className="flex min-h-48 flex-col items-center justify-center gap-3 p-6 text-center">
           <TerminalSquare className="size-8 text-muted-foreground" />
           <p className="text-sm text-muted-foreground">{locale === "ar" ? "لا توجد جلسات طرفية مفتوحة" : "No terminal tabs are open"}</p>
-          <Button onClick={addTab}><Plus data-icon="inline-start" />{locale === "ar" ? "فتح طرفية" : "Open terminal"}</Button>
+          <Button onClick={() => addTab()}><Plus data-icon="inline-start" />{locale === "ar" ? "فتح طرفية" : "Open terminal"}</Button>
         </Card>
       ) : tabs.map((tab) => (
         <div key={tab.id} className={activeId === tab.id ? "block" : "hidden"}>

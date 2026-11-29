@@ -86,3 +86,7 @@ The Hosts screen can run bounded DNS, TCP, SSH host-key and authentication diagn
 ### Persistent terminal workspace layout
 
 The terminal workspace stores its tab layout in the browser's local storage (`momken-terminal.workspace.v1`): tab order, selected host IDs, display labels, and the active tab. The layout survives page refreshes and browser restarts on the same browser profile. Restored tabs reconnect only when the user presses Connect; live SSH sockets and credentials are never persisted. A restored host that no longer exists is reset to an unselected tab. Terminal output and command history are intentionally not persisted because they can contain passwords, tokens, and other secrets. Clearing the browser's site data removes the saved layout.
+
+### SSH session history
+
+The terminal workspace includes a collapsible session history panel backed by `GET /api/v1/terminal/sessions`. It displays the latest 30 sessions for the local user, including host, state, start time, and a short session identifier. Reopening a history item creates a new tab preselected to that host and starts a fresh SSH session only after the user connects. Historical session output and command input are not recorded or exposed by this panel.
