@@ -50,6 +50,7 @@ type Host = {
 };
 
 type SSHKeyOption = { id: string; name: string; key_type: string; fingerprint: string };
+type SSHConfigEntry = { alias: string; hostname: string; port: number; username: string; identity_file?: string; proxy_jump?: string[] };
 type Locale = "ar" | "en";
 type Section = "overview" | "hosts" | "terminal" | "files" | "databases" | "monitoring" | "tunnels" | "recordings" | "keys" | "agents" | "audit" | "settings";
 
@@ -80,6 +81,7 @@ const copy = {
     saving: "Saving…", required: "This field is required", saveError: "Could not save host",
     statusSaved: "Saved", noSearch: "No hosts match your search.", pro: "Infrastructure workspace",
     help: "Help & documentation", online: "API connected", offline: "API unavailable", local: "Local development",
+    importConfig: "Import OpenSSH config", exportConfig: "Export OpenSSH config", configPlaceholder: "Paste your ~/.ssh/config here…", parseConfig: "Parse config", importing: "Importing…", importHosts: "Import hosts", configSecurity: "Only Host, HostName, Port, User, IdentityFile and ProxyJump are imported. ProxyCommand and Include are rejected; no shell commands are executed.", identityNote: "IdentityFile is imported as a reference only. Private key contents are never uploaded. Imported hosts use the server SSH agent; attach/configure an agent before connecting.", importedCount: "hosts imported",
   },
   ar: {
     overview: "نظرة عامة", hosts: "الخوادم", terminal: "الطرفية", files: "الملفات", databases: "قواعد البيانات",
@@ -107,6 +109,7 @@ const copy = {
     saving: "جارٍ الحفظ…", required: "هذا الحقل مطلوب", saveError: "تعذر حفظ الخادم",
     statusSaved: "محفوظ", noSearch: "لا توجد خوادم تطابق البحث.", pro: "مساحة البنية التحتية",
     help: "المساعدة والتوثيق", online: "واجهة API متصلة", offline: "واجهة API غير متاحة", local: "بيئة تطوير محلية",
+    importConfig: "استيراد إعدادات OpenSSH", exportConfig: "تصدير إعدادات OpenSSH", configPlaceholder: "الصق محتوى ~/.ssh/config هنا…", parseConfig: "تحليل الإعدادات", importing: "جارٍ الاستيراد…", importHosts: "استيراد الخوادم", configSecurity: "يتم استيراد Host وHostName وPort وUser وIdentityFile وProxyJump فقط. يتم رفض ProxyCommand وInclude ولا تُنفذ أي أوامر طرفية.", identityNote: "يتم استيراد مسار IdentityFile كمرجع فقط دون رفع المفتاح الخاص. تستخدم الخوادم المستوردة وكيل SSH الموجود على الخادم؛ يجب إعداده قبل الاتصال.", importedCount: "خوادم تم استيرادها",
   },
 } satisfies Record<Locale, Record<string, string>>;
 
@@ -135,6 +138,10 @@ export default function Home() {
   const [loadingHosts, setLoadingHosts] = useState(true);
   const [query, setQuery] = useState("");
   const [showAddHost, setShowAddHost] = useState(false);
+  const [showSSHConfig, setShowSSHConfig] = useState(false);
+  const [sshConfigText, setSSHConfigText] = useState("");
+  const [parsedSSHConfig, setParsedSSHConfig] = useState<SSHConfigEntry[]>([]);
+  const [configBusy, setConfigBusy] = useState(false);
   const [authType, setAuthType] = useState<Host["auth_type"]>("password");
   const [savingHost, setSavingHost] = useState(false);
   const [hostError, setHostError] = useState("");
@@ -212,6 +219,56 @@ export default function Home() {
     } finally {
       setSavingHost(false);
     }
+  }
+
+  async function parseSSHConfig() {
+    setConfigBusy(true);
+    try {
+      const response = await fetch("/api/v1/ssh-config/parse", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ config: sshConfigText }) });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error ?? "Could not parse SSH config");
+      setParsedSSHConfig(result as SSHConfigEntry[]);
+      if (!(result as SSHConfigEntry[]).length) toast.info("No host entries found");
+    } catch (error) { toast.error(error instanceof Error ? error.message : "Could not parse SSH config"); setParsedSSHConfig([]); }
+    finally { setConfigBusy(false); }
+  }
+
+  async function importSSHConfig() {
+    setConfigBusy(true);
+    const pending = [...parsedSSHConfig];
+    const ids = new Map(hosts.map((host) => [host.name.toLowerCase(), host.id]));
+    const imported: Host[] = [];
+    try {
+      while (pending.length) {
+        let progressed = false;
+        for (let i = pending.length - 1; i >= 0; i--) {
+          const entry = pending[i];
+          const jumpAlias = entry.proxy_jump?.[entry.proxy_jump.length - 1];
+          const jumpID = jumpAlias ? ids.get(jumpAlias.toLowerCase()) : undefined;
+          if (jumpAlias && !jumpID) continue;
+          if (ids.has(entry.alias.toLowerCase())) { pending.splice(i, 1); progressed = true; continue; }
+          const response = await fetch("/api/v1/hosts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: entry.alias, hostname: entry.hostname, port: entry.port, username: entry.username, auth_type: "agent", jump_host_id: jumpID ?? "", credential: "", notes: entry.identity_file ? `Imported IdentityFile reference: ${entry.identity_file}` : "Imported from OpenSSH config" }) });
+          const result = await response.json();
+          if (!response.ok) throw new Error(`${entry.alias}: ${result.error ?? "Import failed"}`);
+          const host = result as Host;
+          ids.set(entry.alias.toLowerCase(), host.id); imported.push(host); pending.splice(i, 1); progressed = true;
+        }
+        if (!progressed) throw new Error("Could not resolve ProxyJump dependencies. Check aliases and circular references.");
+      }
+      setHosts((current) => [...current, ...imported]);
+      setShowSSHConfig(false); setParsedSSHConfig([]); setSSHConfigText("");
+      toast.success(`${imported.length} ${t.importedCount}`);
+    } catch (error) { toast.error(error instanceof Error ? error.message : "Import failed", { description: `${imported.length} imported before the error.` }); setHosts((current) => [...current, ...imported]); }
+    finally { setConfigBusy(false); }
+  }
+
+  async function exportSSHConfig() {
+    try {
+      const response = await fetch("/api/v1/ssh-config/export", { cache: "no-store" });
+      if (!response.ok) throw new Error("Could not export SSH config");
+      const blob = await response.blob(); const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a"); anchor.href = url; anchor.download = "momken-ssh-config"; anchor.click(); URL.revokeObjectURL(url);
+    } catch (error) { toast.error(error instanceof Error ? error.message : "Export failed"); }
   }
 
   function navigate(next: Section) {
@@ -337,7 +394,7 @@ export default function Home() {
                 <p className="text-sm text-muted-foreground">{section === "overview" ? t.subtitle : currentTitle}</p>
               </div>
               <div className="flex gap-2">
-                {section === "hosts" && <Button variant="outline" onClick={() => toast.info("Host import will be enabled in a later phase.")}><ArrowDownUp data-icon="inline-start" />{t.import}</Button>}
+                {section === "hosts" && <><Button variant="outline" onClick={() => void exportSSHConfig()}><ArrowDownUp data-icon="inline-start" />{t.exportConfig}</Button><Button variant="outline" onClick={() => { setSSHConfigText(""); setParsedSSHConfig([]); setShowSSHConfig(true); }}><ArrowDownUp data-icon="inline-start" />{t.import}</Button></>}
                 <Button onClick={() => { setHostError(""); setShowAddHost(true); }}><Plus data-icon="inline-start" />{t.addHost}</Button>
               </div>
             </div>
@@ -418,6 +475,19 @@ export default function Home() {
           </main>
         </SidebarInset>
       </SidebarProvider>
+
+      <Dialog open={showSSHConfig} onOpenChange={setShowSSHConfig}>
+        <DialogContent className="max-h-[min(90vh,800px)] overflow-y-auto sm:max-w-2xl" dir={isRTL ? "rtl" : "ltr"}>
+          <DialogHeader><DialogTitle>{t.importConfig}</DialogTitle><DialogDescription>{t.configSecurity}</DialogDescription></DialogHeader>
+          <div className="space-y-3">
+            <Textarea value={sshConfigText} onChange={(event) => { setSSHConfigText(event.target.value); setParsedSSHConfig([]); }} rows={12} placeholder={t.configPlaceholder} className="font-mono text-xs" />
+            <p className="text-xs text-muted-foreground">{t.identityNote}</p>
+            <div className="flex flex-wrap gap-2"><Button type="button" variant="outline" disabled={configBusy || !sshConfigText.trim()} onClick={() => void parseSSHConfig()}>{configBusy ? t.importing : t.parseConfig}</Button>{parsedSSHConfig.length > 0 && <Button type="button" disabled={configBusy} onClick={() => void importSSHConfig()}>{configBusy ? t.importing : `${t.importHosts} (${parsedSSHConfig.length})`}</Button>}</div>
+            {parsedSSHConfig.length > 0 && <div className="max-h-56 overflow-y-auto rounded-md border"><Table><TableHeader><TableRow><TableHead>Host</TableHead><TableHead>Endpoint</TableHead><TableHead>User</TableHead><TableHead>ProxyJump</TableHead></TableRow></TableHeader><TableBody>{parsedSSHConfig.map((entry) => <TableRow key={entry.alias}><TableCell className="font-medium">{entry.alias}</TableCell><TableCell className="font-mono text-xs">{entry.hostname}:{entry.port}</TableCell><TableCell>{entry.username}</TableCell><TableCell>{entry.proxy_jump?.join(", ") ?? "—"}</TableCell></TableRow>)}</TableBody></Table></div>}
+          </div>
+          <DialogFooter><Button type="button" variant="outline" onClick={() => setShowSSHConfig(false)}>{t.cancel}</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={showAddHost} onOpenChange={setShowAddHost}>
         <DialogContent className="max-h-[min(90vh,760px)] overflow-y-auto sm:max-w-lg" dir={isRTL ? "rtl" : "ltr"}>

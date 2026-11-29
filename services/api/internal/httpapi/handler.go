@@ -19,6 +19,7 @@ import (
 	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/hosts"
 	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/keyvault"
 	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/secretbox"
+	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/sshconfig"
 	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/terminal"
 	"golang.org/x/crypto/ssh"
 )
@@ -37,8 +38,10 @@ func NewWithDB(db *sql.DB, encryptionKey []byte, userEmail string) http.Handler 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", h.health)
 	mux.HandleFunc("GET /api/v1", h.info)
+	mux.HandleFunc("POST /api/v1/ssh-config/parse", h.parseSSHConfig)
 	if db != nil {
 		mux.HandleFunc("GET /api/v1/hosts", h.listHosts)
+		mux.HandleFunc("GET /api/v1/ssh-config/export", h.exportSSHConfig)
 		mux.HandleFunc("GET /api/v1/keys", h.listSSHKeys)
 		mux.HandleFunc("POST /api/v1/keys", h.createSSHKey)
 		mux.HandleFunc("DELETE /api/v1/keys/{id}", h.deleteSSHKey)
@@ -85,6 +88,139 @@ func (h *Handler) localUserID(ctx context.Context) (string, error) {
 	var id string
 	err := h.db.QueryRowContext(ctx, "SELECT id::text FROM users WHERE email = $1", h.userEmail).Scan(&id)
 	return id, err
+}
+
+func (h *Handler) parseSSHConfig(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, sshconfig.MaxConfigBytes+1024)
+	var input struct {
+		Config string `json:"config"`
+	}
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&input); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid SSH config payload")
+		return
+	}
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		writeError(w, http.StatusBadRequest, "request must contain one JSON object")
+		return
+	}
+	entries, err := sshconfig.Parse(input.Config)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, entries)
+}
+
+func exportAlias(name, id string, used map[string]bool) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(strings.TrimSpace(name)) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-' {
+			b.WriteRune(r)
+		} else if b.Len() > 0 && !strings.HasSuffix(b.String(), "-") {
+			b.WriteByte('-')
+		}
+	}
+	alias := strings.Trim(b.String(), "-._")
+	if alias == "" {
+		alias = "host"
+	}
+	if len(alias) > 110 {
+		alias = alias[:110]
+	}
+	base := alias
+	if used[alias] {
+		suffix := strings.ReplaceAll(id, "-", "")
+		if len(suffix) > 8 {
+			suffix = suffix[:8]
+		}
+		alias = base + "-" + suffix
+		for n := 2; used[alias]; n++ {
+			alias = fmt.Sprintf("%s-%s-%d", base, suffix, n)
+		}
+	}
+	used[alias] = true
+	return alias
+}
+
+func (h *Handler) exportSSHConfig(w http.ResponseWriter, r *http.Request) {
+	userID, err := h.localUserID(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "local user is not initialized")
+		return
+	}
+	rows, err := h.db.QueryContext(r.Context(), `SELECT id::text,name,hostname,port,username,COALESCE(jump_host_id::text,''),notes FROM hosts WHERE user_id=$1 ORDER BY name`, userID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not export SSH hosts")
+		return
+	}
+	defer rows.Close()
+	type saved struct {
+		id     string
+		entry  sshconfig.Entry
+		parent string
+		notes  string
+	}
+	savedHosts := make([]saved, 0)
+	byID := map[string]saved{}
+	usedAliases := map[string]bool{}
+	for rows.Next() {
+		var item saved
+		if err := rows.Scan(&item.id, &item.entry.Alias, &item.entry.Hostname, &item.entry.Port, &item.entry.Username, &item.parent, &item.notes); err != nil {
+			writeError(w, http.StatusInternalServerError, "could not read SSH hosts")
+			return
+		}
+		item.entry.Alias = exportAlias(item.entry.Alias, item.id, usedAliases)
+		savedHosts = append(savedHosts, item)
+		byID[item.id] = item
+	}
+	if err := rows.Err(); err != nil {
+		writeError(w, http.StatusInternalServerError, "could not read SSH hosts")
+		return
+	}
+	entries := make([]sshconfig.Entry, 0, len(savedHosts))
+	for _, item := range savedHosts {
+		const identityPrefix = "Imported IdentityFile reference: "
+		if strings.HasPrefix(item.notes, identityPrefix) {
+			item.entry.IdentityFile = strings.TrimSpace(strings.TrimPrefix(item.notes, identityPrefix))
+		}
+		chain := make([]string, 0, 3)
+		seen := map[string]bool{}
+		parent := item.parent
+		for parent != "" {
+			if seen[parent] {
+				writeError(w, http.StatusUnprocessableEntity, "saved SSH jump chain contains a cycle")
+				return
+			}
+			seen[parent] = true
+			hop, ok := byID[parent]
+			if !ok {
+				writeError(w, http.StatusUnprocessableEntity, "saved SSH jump host is missing")
+				return
+			}
+			chain = append(chain, hop.entry.Alias)
+			parent = hop.parent
+			if len(chain) > 3 {
+				writeError(w, http.StatusUnprocessableEntity, "saved SSH jump chain exceeds three hops")
+				return
+			}
+		}
+		for i, j := 0, len(chain)-1; i < j; i, j = i+1, j-1 {
+			chain[i], chain[j] = chain[j], chain[i]
+		}
+		item.entry.ProxyJump = chain
+		entries = append(entries, item.entry)
+	}
+	content, err := sshconfig.Render(entries)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="momken-ssh-config"`)
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, content)
 }
 
 func (h *Handler) listHosts(w http.ResponseWriter, r *http.Request) {
