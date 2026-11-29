@@ -174,6 +174,7 @@ func (m *Manager) Start(ctx context.Context, id string, host HostConfig, size Di
 
 	go active.copyOutput(stdout)
 	go active.copyOutput(stderr)
+	go active.keepAlive(m, id)
 	go func() { _ = sshSession.Wait(); m.remove(id, active); active.finish() }()
 	return active, nil
 }
@@ -250,6 +251,23 @@ func (m *Manager) remove(id string, expected *Session) {
 		delete(m.sessions, id)
 	}
 	m.mu.Unlock()
+}
+
+func (s *Session) keepAlive(m *Manager, id string) {
+	ticker := time.NewTicker(25 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.done:
+			return
+		case <-ticker.C:
+			if _, _, err := s.client.SendRequest("keepalive@openssh.com", true, nil); err != nil {
+				m.remove(id, s)
+				s.finish()
+				return
+			}
+		}
+	}
 }
 
 func (s *Session) ID() string            { return s.id }

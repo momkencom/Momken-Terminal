@@ -83,8 +83,7 @@ export function TerminalWorkspace({ hosts, locale, onAddHost }: { hosts: HostOpt
     disposeTerminal();
     setStatus("connecting");
     setError("");
-    setSessionId("");
-    sessionRef.current = "";
+    setSessionId(sessionRef.current);
 
     let terminal: TerminalInstance["terminal"] | null = null;
     try {
@@ -131,18 +130,25 @@ export function TerminalWorkspace({ hosts, locale, onAddHost }: { hosts: HostOpt
       createdTerminal.writeln("Momken Terminal · SSH");
       createdTerminal.writeln("Preparing secure connection…");
 
-      const createResponse = await fetch("/api/v1/terminal/sessions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ host_id: selectedHost, cols: createdTerminal.cols, rows: createdTerminal.rows }),
-      });
-      const created = await createResponse.json();
-      if (!createResponse.ok) throw new Error(created.error ?? "Could not create SSH session");
-      const id = String(created.id);
-      sessionRef.current = id;
-      setSessionId(id);
+      let id = sessionRef.current;
+      let streamURL = "";
+      if (!id) {
+        const createResponse = await fetch("/api/v1/terminal/sessions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ host_id: selectedHost, cols: createdTerminal.cols, rows: createdTerminal.rows }),
+        });
+        const created = await createResponse.json();
+        if (!createResponse.ok) throw new Error(created.error ?? "Could not create SSH session");
+        id = String(created.id);
+        streamURL = String(created.stream_url);
+        sessionRef.current = id;
+        setSessionId(id);
+      } else {
+        streamURL = "/api/v1/terminal/sessions/" + id + "/stream";
+      }
 
-      const streamResponse = await fetch(String(created.stream_url), { cache: "no-store" });
+      const streamResponse = await fetch(streamURL, { cache: "no-store" });
       if (!streamResponse.ok || !streamResponse.body) {
         const payload = await streamResponse.json().catch(() => ({}));
         throw new Error(payload.error ?? "Could not open terminal output stream");
@@ -221,8 +227,6 @@ export function TerminalWorkspace({ hosts, locale, onAddHost }: { hosts: HostOpt
       if (sessionRef.current) {
         createdTerminal.writeln("\r\n\x1b[31m" + t.outputFailed + "\x1b[0m");
         setStatus("closed");
-        sessionRef.current = "";
-        setSessionId("");
       }
     } catch (cause) {
       const message = cause instanceof Error ? cause.message : t.error;
@@ -230,10 +234,7 @@ export function TerminalWorkspace({ hosts, locale, onAddHost }: { hosts: HostOpt
       setStatus("error");
       terminal?.writeln("\r\n\x1b[31m" + message + "\x1b[0m");
       toast.error(t.error, { description: message });
-      const id = sessionRef.current;
-      sessionRef.current = "";
-      setSessionId("");
-      if (id) void fetch("/api/v1/terminal/sessions/" + id, { method: "DELETE" }).catch(() => undefined);
+      if (sessionRef.current) setSessionId(sessionRef.current);
     }
   }
 

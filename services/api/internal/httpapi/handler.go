@@ -57,6 +57,7 @@ func NewWithDB(db *sql.DB, encryptionKey []byte, userEmail string) http.Handler 
 		mux.HandleFunc("POST /api/v1/hosts/{id}/files/mkdir", h.makeRemoteDirectory)
 		mux.HandleFunc("POST /api/v1/hosts/{id}/files/rename", h.renameRemoteFile)
 		mux.HandleFunc("DELETE /api/v1/hosts/{id}/files", h.deleteRemoteFile)
+		mux.HandleFunc("GET /api/v1/terminal/sessions", h.listTerminalSessions)
 		mux.HandleFunc("POST /api/v1/terminal/sessions", h.createTerminalSession)
 		mux.HandleFunc("GET /api/v1/terminal/sessions/{id}/stream", h.terminalStream)
 		mux.HandleFunc("POST /api/v1/terminal/sessions/{id}/input", h.terminalInput)
@@ -249,18 +250,60 @@ func (h *Handler) createTerminalSession(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	_, _ = h.db.ExecContext(r.Context(), `INSERT INTO audit_events (user_id, action, resource_type, resource_id, metadata) VALUES ($1, 'ssh.session.created', 'terminal_session', $2, jsonb_build_object('host_id', $3))`, userID, sessionID, input.HostID)
 	active, err := h.sessions.Start(r.Context(), sessionID, host, size)
 	if err != nil {
 		_, _ = h.db.ExecContext(r.Context(), `UPDATE terminal_sessions SET state = 'failed', ended_at = now() WHERE id = $1`, sessionID)
+		_, _ = h.db.ExecContext(r.Context(), `INSERT INTO audit_events (user_id, action, resource_type, resource_id) VALUES ($1, 'ssh.session.failed', 'terminal_session', $2)`, userID, sessionID)
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
 	_, _ = h.db.ExecContext(r.Context(), `UPDATE terminal_sessions SET state = 'active' WHERE id = $1`, sessionID)
+	_, _ = h.db.ExecContext(r.Context(), `INSERT INTO audit_events (user_id, action, resource_type, resource_id) VALUES ($1, 'ssh.session.connected', 'terminal_session', $2)`, userID, sessionID)
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"id":         active.ID(),
 		"status":     "active",
 		"stream_url": "/api/v1/terminal/sessions/" + active.ID() + "/stream",
 	})
+}
+
+func (h *Handler) listTerminalSessions(w http.ResponseWriter, r *http.Request) {
+	userID, err := h.localUserID(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "local user is not initialized")
+		return
+	}
+	rows, err := h.db.QueryContext(r.Context(), `
+		SELECT s.id::text, s.host_id::text, h.name, s.state, s.started_at, s.ended_at
+		FROM terminal_sessions s JOIN hosts h ON h.id = s.host_id
+		WHERE s.user_id = $1 ORDER BY s.started_at DESC LIMIT 30`, userID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not list terminal sessions")
+		return
+	}
+	defer rows.Close()
+	type item struct {
+		ID        string     `json:"id"`
+		HostID    string     `json:"host_id"`
+		HostName  string     `json:"host_name"`
+		State     string     `json:"state"`
+		StartedAt time.Time  `json:"started_at"`
+		EndedAt   *time.Time `json:"ended_at,omitempty"`
+	}
+	items := make([]item, 0)
+	for rows.Next() {
+		var v item
+		if err := rows.Scan(&v.ID, &v.HostID, &v.HostName, &v.State, &v.StartedAt, &v.EndedAt); err != nil {
+			writeError(w, http.StatusInternalServerError, "could not read terminal sessions")
+			return
+		}
+		items = append(items, v)
+	}
+	if err := rows.Err(); err != nil {
+		writeError(w, http.StatusInternalServerError, "could not read terminal sessions")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sessions": items})
 }
 
 func (h *Handler) terminalStream(w http.ResponseWriter, r *http.Request) {
@@ -286,13 +329,6 @@ func (h *Handler) terminalStream(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(w, "retry: 1500\n\n")
 	flusher.Flush()
 
-	finished := false
-	defer func() {
-		if !finished {
-			h.sessions.Close(id)
-			h.markTerminalClosed(id)
-		}
-	}()
 	for {
 		select {
 		case chunk := <-active.Output():
@@ -308,7 +344,6 @@ func (h *Handler) terminalStream(w http.ResponseWriter, r *http.Request) {
 					}
 				default:
 					_ = writeSSE(w, flusher, map[string]string{"type": "exit"})
-					finished = true
 					h.markTerminalClosed(id)
 					return
 				}
@@ -345,6 +380,9 @@ func (h *Handler) terminalInput(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusGone, "terminal session is no longer writable")
 		return
 	}
+	userID, _ := h.localUserID(r.Context())
+	metadata := terminal.InputAuditMetadata([]byte(input.Data))
+	_, _ = h.db.ExecContext(r.Context(), `INSERT INTO audit_events (user_id, action, resource_type, resource_id, metadata) VALUES ($1, 'ssh.session.input', 'terminal_session', $2, jsonb_build_object('input_bytes', $3))`, userID, id, metadata["input_bytes"])
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -380,6 +418,8 @@ func (h *Handler) closeTerminalSession(w http.ResponseWriter, r *http.Request) {
 	}
 	h.sessions.Close(id)
 	h.markTerminalClosed(id)
+	userID, _ := h.localUserID(r.Context())
+	_, _ = h.db.ExecContext(r.Context(), `INSERT INTO audit_events (user_id, action, resource_type, resource_id) VALUES ($1, 'ssh.session.closed', 'terminal_session', $2)`, userID, id)
 	w.WriteHeader(http.StatusNoContent)
 }
 
