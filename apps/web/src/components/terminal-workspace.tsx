@@ -6,6 +6,7 @@ import type { FitAddon } from "@xterm/addon-fit";
 import { AlertCircle, CheckCircle2, CircleStop, Plug, Plus, RefreshCw, TerminalSquare, Wifi, X } from "lucide-react";
 import { toast } from "sonner";
 import { addTerminalTab, closeTerminalTab, type TerminalTab } from "@/lib/terminal-tabs";
+import { parseTerminalWorkspace, serializeTerminalWorkspace, TERMINAL_WORKSPACE_STORAGE_KEY } from "@/lib/terminal-workspace";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -306,8 +307,38 @@ function TerminalSessionPane({ hosts, locale, onAddHost, initialHost, onHostChan
 }
 
 export function TerminalWorkspace({ hosts, locale, onAddHost }: { hosts: HostOption[]; locale: Locale; onAddHost: () => void }) {
-  const [tabs, setTabs] = useState<TerminalTab[]>(() => [{ id: "terminal-initial", hostId: hosts[0]?.id ?? "", label: hosts[0]?.name ?? (locale === "ar" ? "طرفية جديدة" : "New terminal") }]);
-  const [activeId, setActiveId] = useState("terminal-initial");
+  const [tabs, setTabs] = useState<TerminalTab[]>([]);
+  const [activeId, setActiveId] = useState("");
+  const [restored, setRestored] = useState(false);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const saved = parseTerminalWorkspace(window.localStorage.getItem(TERMINAL_WORKSPACE_STORAGE_KEY));
+      if (saved) {
+        const validTabs = saved.tabs.map((tab) => {
+          const host = hosts.find((item) => item.id === tab.hostId);
+          return host ? { ...tab, label: host.name } : { ...tab, hostId: "" };
+        });
+        setTabs(validTabs);
+        setActiveId(validTabs.some((tab) => tab.id === saved.activeId) ? saved.activeId : validTabs[0]?.id ?? "");
+      } else {
+        const host = hosts[0];
+        const first = { id: "terminal-" + crypto.randomUUID(), hostId: host?.id ?? "", label: host?.name ?? (locale === "ar" ? "طرفية جديدة" : "New terminal") };
+        setTabs([first]);
+        setActiveId(first.id);
+      }
+      setRestored(true);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  // Restore once per mount; host inventory is already loaded by the parent workspace.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!restored) return;
+    try { window.localStorage.setItem(TERMINAL_WORKSPACE_STORAGE_KEY, serializeTerminalWorkspace({ tabs, activeId })); }
+    catch { toast.error(locale === "ar" ? "تعذر حفظ ترتيب الطرفيات محلياً" : "Could not save terminal layout locally"); }
+  }, [tabs, activeId, restored, locale]);
 
   function addTab() {
     if (tabs.length >= 8) {
@@ -325,6 +356,8 @@ export function TerminalWorkspace({ hosts, locale, onAddHost }: { hosts: HostOpt
     setTabs(result.tabs);
     setActiveId(result.activeId);
   }
+
+  if (!restored) return <Card className="min-h-40 animate-pulse" />;
 
   return (
     <div className="space-y-3">

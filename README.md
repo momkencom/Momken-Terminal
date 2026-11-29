@@ -82,3 +82,7 @@ Saved hosts can be probed for their SSH public host key without authenticating. 
 ### SSH diagnostics and security history
 
 The Hosts screen can run bounded DNS, TCP, SSH host-key and authentication diagnostics. Authentication is attempted only after the exact pinned host key matches; untrusted or changed keys stop the check before credentials are sent. Results include per-stage status and elapsed time, without returning credentials. Host-key trust, rotation, removal, fingerprint probes and diagnostics are recorded in the security event history and the existing audit log.
+
+### Persistent terminal workspace layout
+
+The terminal workspace stores its tab layout in the browser's local storage (`momken-terminal.workspace.v1`): tab order, selected host IDs, display labels, and the active tab. The layout survives page refreshes and browser restarts on the same browser profile. Restored tabs reconnect only when the user presses Connect; live SSH sockets and credentials are never persisted. A restored host that no longer exists is reset to an unselected tab. Terminal output and command history are intentionally not persisted because they can contain passwords, tokens, and other secrets. Clearing the browser's site data removes the saved layout.
