@@ -3,8 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import type { Terminal } from "@xterm/xterm";
 import type { FitAddon } from "@xterm/addon-fit";
-import { AlertCircle, CheckCircle2, CircleStop, Plug, Plus, RefreshCw, TerminalSquare, Wifi } from "lucide-react";
+import { AlertCircle, CheckCircle2, CircleStop, Plug, Plus, RefreshCw, TerminalSquare, Wifi, X } from "lucide-react";
 import { toast } from "sonner";
+import { addTerminalTab, closeTerminalTab, type TerminalTab } from "@/lib/terminal-tabs";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -44,8 +45,8 @@ const messages = {
   },
 };
 
-export function TerminalWorkspace({ hosts, locale, onAddHost }: { hosts: HostOption[]; locale: Locale; onAddHost: () => void }) {
-  const [selectedHost, setSelectedHost] = useState("");
+function TerminalSessionPane({ hosts, locale, onAddHost, initialHost, onHostChange }: { hosts: HostOption[]; locale: Locale; onAddHost: () => void; initialHost: string; onHostChange: (hostId: string) => void }) {
+  const [selectedHost, setSelectedHost] = useState(initialHost);
   const [status, setStatus] = useState<Status>("idle");
   const [error, setError] = useState("");
   const [sessionId, setSessionId] = useState("");
@@ -273,7 +274,7 @@ export function TerminalWorkspace({ hosts, locale, onAddHost }: { hosts: HostOpt
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
           <Field className="max-w-xl flex-1">
             <FieldLabel>{t.chooseHost}</FieldLabel>
-            <Select value={selectedHost} onValueChange={(value) => setSelectedHost(value ?? "")} disabled={active || status === "connecting"}>
+            <Select value={selectedHost} onValueChange={(value) => { const next = value ?? ""; setSelectedHost(next); onHostChange(next); }} disabled={active || status === "connecting"}>
               <SelectTrigger><SelectValue placeholder={t.placeholder} /></SelectTrigger>
               <SelectContent>
                 {hosts.map((host) => <SelectItem key={host.id} value={host.id}>{host.name} · {host.hostname}:{host.port}</SelectItem>)}
@@ -301,5 +302,67 @@ export function TerminalWorkspace({ hosts, locale, onAddHost }: { hosts: HostOpt
         {error && <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">{error}</div>}
       </CardContent>
     </Card>
+  );
+}
+
+export function TerminalWorkspace({ hosts, locale, onAddHost }: { hosts: HostOption[]; locale: Locale; onAddHost: () => void }) {
+  const [tabs, setTabs] = useState<TerminalTab[]>(() => [{ id: "terminal-initial", hostId: hosts[0]?.id ?? "", label: hosts[0]?.name ?? (locale === "ar" ? "طرفية جديدة" : "New terminal") }]);
+  const [activeId, setActiveId] = useState("terminal-initial");
+
+  function addTab() {
+    if (tabs.length >= 8) {
+      toast.error(locale === "ar" ? "الحد الأقصى 8 جلسات طرفية" : "You can open up to 8 terminal tabs");
+      return;
+    }
+    const host = hosts[0];
+    const tab: TerminalTab = { id: crypto.randomUUID(), hostId: host?.id ?? "", label: host?.name ?? (locale === "ar" ? "طرفية جديدة" : "New terminal") };
+    setTabs((current) => addTerminalTab(current, tab));
+    setActiveId(tab.id);
+  }
+
+  function closeTab(id: string) {
+    const result = closeTerminalTab(tabs, id, activeId);
+    setTabs(result.tabs);
+    setActiveId(result.activeId);
+  }
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-2 overflow-x-auto rounded-xl border bg-card p-2">
+        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+          {tabs.map((tab, index) => (
+            <div key={tab.id} className={`flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1.5 text-xs ${activeId === tab.id ? "border-primary/40 bg-primary/10 text-foreground" : "border-transparent text-muted-foreground hover:bg-muted"}`}>
+              <button type="button" onClick={() => setActiveId(tab.id)} className="flex max-w-36 items-center gap-2 truncate" aria-current={activeId === tab.id ? "page" : undefined}>
+                <TerminalSquare className="size-3.5 shrink-0" />
+                <span className="truncate">{tab.label || (locale === "ar" ? `طرفية ${index + 1}` : `Terminal ${index + 1}`)}</span>
+              </button>
+              <button type="button" onClick={() => closeTab(tab.id)} className="rounded p-0.5 hover:bg-muted-foreground/15" aria-label={locale === "ar" ? "إغلاق الطرفية" : "Close terminal"}>
+                <X className="size-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+        <Button size="icon" variant="outline" onClick={addTab} disabled={tabs.length >= 8} aria-label={locale === "ar" ? "فتح طرفية جديدة" : "New terminal tab"}>
+          <Plus className="size-4" />
+        </Button>
+      </div>
+      {tabs.length === 0 ? (
+        <Card className="flex min-h-48 flex-col items-center justify-center gap-3 p-6 text-center">
+          <TerminalSquare className="size-8 text-muted-foreground" />
+          <p className="text-sm text-muted-foreground">{locale === "ar" ? "لا توجد جلسات طرفية مفتوحة" : "No terminal tabs are open"}</p>
+          <Button onClick={addTab}><Plus data-icon="inline-start" />{locale === "ar" ? "فتح طرفية" : "Open terminal"}</Button>
+        </Card>
+      ) : tabs.map((tab) => (
+        <div key={tab.id} className={activeId === tab.id ? "block" : "hidden"}>
+          <TerminalSessionPane
+            hosts={hosts}
+            locale={locale}
+            onAddHost={onAddHost}
+            initialHost={tab.hostId}
+            onHostChange={(hostId) => setTabs((current) => current.map((item) => item.id === tab.id ? { ...item, hostId, label: hosts.find((host) => host.id === hostId)?.name ?? item.label } : item))}
+          />
+        </div>
+      ))}
+    </div>
   );
 }
