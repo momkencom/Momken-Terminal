@@ -1,11 +1,13 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
-import { File, Folder, Home, RefreshCw, Server } from "lucide-react";
+import { useCallback, useMemo, useRef, useState, type FormEvent } from "react";
+import { Download, File, Folder, FolderPlus, Home, Pencil, RefreshCw, Server, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -13,83 +15,39 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 type Host = { id:string; name:string; hostname:string; username:string };
 type Entry = { name:string; path:string; is_dir:boolean; size:number; modified_at:string };
 type Locale = "ar" | "en";
-
+type Action = "mkdir" | "rename" | null;
 const labels = {
- en:{title:"Remote files",description:"Browse files and folders over a verified SSH connection.",host:"SSH host",choose:"Select a host",path:"Remote path",refresh:"Refresh",name:"Name",size:"Size",modified:"Modified",directory:"Folder",file:"File",empty:"This directory is empty.",selectHost:"Choose a saved host to browse its files.",loading:"Loading directory…",error:"Could not load remote files",trust:"SSH host key verification is required before connecting."},
- ar:{title:"الملفات البعيدة",description:"تصفح الملفات والمجلدات عبر اتصال SSH موثّق.",host:"خادم SSH",choose:"اختر خادماً",path:"المسار البعيد",refresh:"تحديث",name:"الاسم",size:"الحجم",modified:"آخر تعديل",directory:"مجلد",file:"ملف",empty:"هذا المجلد فارغ.",selectHost:"اختر خادماً محفوظاً لتصفح ملفاته.",loading:"جارٍ تحميل المجلد…",error:"تعذر تحميل الملفات البعيدة",trust:"يجب التحقق من مفتاح مضيف SSH قبل الاتصال."}
+ en:{title:"Remote files",description:"Browse and manage files over a verified SSH connection.",host:"SSH host",choose:"Select a host",refresh:"Refresh",name:"Name",size:"Size",modified:"Modified",directory:"Folder",file:"File",empty:"This directory is empty.",selectHost:"Choose a saved host to browse its files.",error:"Could not load remote files",trust:"SSH host key verification is required before connecting.",newFolder:"New folder",upload:"Upload",download:"Download",rename:"Rename",remove:"Delete",folderName:"Folder name",newName:"New name",cancel:"Cancel",create:"Create",save:"Save",deleteConfirm:"Delete this item?",deleteDesc:"This operation cannot be undone.",failed:"Operation failed",done:"Operation completed",uploadLimit:"Maximum upload size is 100 MiB."},
+ ar:{title:"الملفات البعيدة",description:"تصفح وإدارة الملفات عبر اتصال SSH موثّق.",host:"خادم SSH",choose:"اختر خادماً",refresh:"تحديث",name:"الاسم",size:"الحجم",modified:"آخر تعديل",directory:"مجلد",file:"ملف",empty:"هذا المجلد فارغ.",selectHost:"اختر خادماً محفوظاً لتصفح ملفاته.",error:"تعذر تحميل الملفات البعيدة",trust:"يجب التحقق من مفتاح مضيف SSH قبل الاتصال.",newFolder:"مجلد جديد",upload:"رفع ملف",download:"تنزيل",rename:"إعادة تسمية",remove:"حذف",folderName:"اسم المجلد",newName:"الاسم الجديد",cancel:"إلغاء",create:"إنشاء",save:"حفظ",deleteConfirm:"هل تريد حذف هذا العنصر؟",deleteDesc:"لا يمكن التراجع عن هذه العملية.",failed:"فشلت العملية",done:"اكتملت العملية",uploadLimit:"الحد الأقصى للرفع 100 ميجابايت."}
 };
-
-function formatSize(bytes:number) {
- if (bytes < 1024) return `${bytes} B`;
- const units = ["KB","MB","GB","TB"];
- let value = bytes / 1024; let index = 0;
- while (value >= 1024 && index < units.length - 1) { value /= 1024; index++; }
- return `${value.toFixed(1)} ${units[index]}`;
-}
+function formatSize(bytes:number) { if(bytes<1024)return `${bytes} B`;const units=["KB","MB","GB","TB"];let value=bytes/1024,index=0;while(value>=1024&&index<units.length-1){value/=1024;index++;}return `${value.toFixed(1)} ${units[index]}`; }
 
 export function FileBrowser({ hosts, locale }: { hosts:Host[]; locale:Locale }) {
- const t = labels[locale];
- const [hostID,setHostID] = useState("");
- const [remotePath,setRemotePath] = useState(".");
- const [entries,setEntries] = useState<Entry[]>([]);
- const [loading,setLoading] = useState(false);
- const [error,setError] = useState("");
- const selectedHost = hosts.find((host)=>host.id===hostID);
- const parts = useMemo(()=>remotePath === "." ? [] : remotePath.split("/").filter(Boolean),[remotePath]);
- const load = useCallback(async (id:string,path:string) => {
-  if (!id) return;
-  setLoading(true); setError("");
-  try {
-   const response = await fetch(`/api/v1/hosts/${encodeURIComponent(id)}/files?path=${encodeURIComponent(path)}`,{cache:"no-store"});
-   const result = await response.json();
-   if (!response.ok) throw new Error(result.error ?? t.error);
-   setRemotePath(result.path); setEntries(result.entries ?? []);
-  } catch (reason) {
-   const message = reason instanceof Error ? reason.message : t.error;
-   setError(message); setEntries([]); toast.error(t.error,{description:message});
-  } finally { setLoading(false); }
- },[t.error]);
- function goTo(next:string) { setRemotePath(next); void load(hostID,next); }
- function parentPath() {
-  if (!parts.length) return;
-  const next = parts.slice(0,-1).join("/") || (remotePath.startsWith("/") ? "/" : ".");
-  goTo(next);
- }
+ const t=labels[locale];const [hostID,setHostID]=useState("");const [remotePath,setRemotePath]=useState(".");const [entries,setEntries]=useState<Entry[]>([]);const [loading,setLoading]=useState(false);const [busy,setBusy]=useState(false);const [error,setError]=useState("");const [action,setAction]=useState<Action>(null);const [target,setTarget]=useState<Entry|null>(null);const [name,setName]=useState("");const [deleteTarget,setDeleteTarget]=useState<Entry|null>(null);const uploadRef=useRef<HTMLInputElement>(null);
+ const selectedHost=hosts.find(host=>host.id===hostID);const parts=useMemo(()=>remotePath==="."?[]:remotePath.split("/").filter(Boolean),[remotePath]);
+ const load=useCallback(async(id:string,pathValue:string)=>{if(!id)return;setLoading(true);setError("");try{const response=await fetch(`/api/v1/hosts/${encodeURIComponent(id)}/files?path=${encodeURIComponent(pathValue)}`,{cache:"no-store"});const result=await response.json();if(!response.ok)throw new Error(result.error??t.error);setRemotePath(result.path);setEntries(result.entries??[]);}catch(reason){const message=reason instanceof Error?reason.message:t.error;setError(message);setEntries([]);toast.error(t.error,{description:message});}finally{setLoading(false);}},[t.error]);
+ function goTo(next:string){setRemotePath(next);void load(hostID,next);}
+ function parentPath(){if(!parts.length)return;goTo(parts.slice(0,-1).join("/")||(remotePath.startsWith("/")?"/":"."));}
+ function openAction(next:Exclude<Action,null>,entry?:Entry){setTarget(entry??null);setName(next==="rename"?entry?.name??"":"");setAction(next);}
+ async function submitAction(event:FormEvent<HTMLFormElement>){event.preventDefault();if(!hostID||!name.trim())return;setBusy(true);try{const endpoint=action==="mkdir"?"mkdir":"rename";const payload=action==="mkdir"?{path:`${remotePath==="."?"":remotePath.replace(/\/$/,"")}/${name.trim()}`.replace(/^\//,remotePath.startsWith("/")?"/":"")}:{old_path:target?.path,new_path:`${target?.path.slice(0,target?.path.lastIndexOf("/")+1)??""}${name.trim()}`};const response=await fetch(`/api/v1/hosts/${encodeURIComponent(hostID)}/files/${endpoint}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});const result=await response.json().catch(()=>({}));if(!response.ok)throw new Error(result.error??t.failed);toast.success(t.done);setAction(null);await load(hostID,remotePath);}catch(reason){toast.error(t.failed,{description:reason instanceof Error?reason.message:t.failed});}finally{setBusy(false);}}
+ async function uploadFile(file?:globalThis.File){if(!file||!hostID)return;if(file.size>100*1024*1024){toast.error(t.uploadLimit);return;}const data=new FormData();data.append("path",remotePath);data.append("file",file);setBusy(true);try{const response=await fetch(`/api/v1/hosts/${encodeURIComponent(hostID)}/files/upload`,{method:"POST",body:data});const result=await response.json().catch(()=>({}));if(!response.ok)throw new Error(result.error??t.failed);toast.success(t.done);await load(hostID,remotePath);}catch(reason){toast.error(t.failed,{description:reason instanceof Error?reason.message:t.failed});}finally{setBusy(false);if(uploadRef.current)uploadRef.current.value="";}}
+ async function downloadFile(entry:Entry){try{const response=await fetch(`/api/v1/hosts/${encodeURIComponent(hostID)}/files/download?path=${encodeURIComponent(entry.path)}`);if(!response.ok){const result=await response.json().catch(()=>({}));throw new Error(result.error??t.failed);}const blob=await response.blob();const url=URL.createObjectURL(blob);const anchor=document.createElement("a");anchor.href=url;anchor.download=entry.name;anchor.click();URL.revokeObjectURL(url);}catch(reason){toast.error(t.failed,{description:reason instanceof Error?reason.message:t.failed});}}
+ async function deleteFile(){if(!deleteTarget)return;setBusy(true);try{const response=await fetch(`/api/v1/hosts/${encodeURIComponent(hostID)}/files?path=${encodeURIComponent(deleteTarget.path)}`,{method:"DELETE"});if(!response.ok){const result=await response.json().catch(()=>({}));throw new Error(result.error??t.failed);}toast.success(t.done);setDeleteTarget(null);await load(hostID,remotePath);}catch(reason){toast.error(t.failed,{description:reason instanceof Error?reason.message:t.failed});}finally{setBusy(false);}}
  return <Card>
-  <CardHeader className="gap-4 sm:flex-row sm:items-center sm:justify-between">
-   <div className="space-y-1"><CardTitle>{t.title}</CardTitle><CardDescription>{t.description}</CardDescription></div>
-   <div className="flex flex-wrap items-center gap-2">
-    <div className="w-full min-w-48 sm:w-64">
-     <Select value={hostID} onValueChange={(value)=>{const next=value??"";setHostID(next);setRemotePath(".");setEntries([]);setError("");if(next) void load(next,".");}}>
-      <SelectTrigger aria-label={t.host}><SelectValue placeholder={t.choose}/></SelectTrigger>
-      <SelectContent>{hosts.map((host)=><SelectItem key={host.id} value={host.id}>{host.name} · {host.hostname}</SelectItem>)}</SelectContent>
-     </Select>
-    </div>
-    <Button variant="outline" size="icon" aria-label={t.refresh} disabled={!hostID||loading} onClick={()=>void load(hostID,remotePath)}><RefreshCw className={`size-4 ${loading?"animate-spin":""}`}/></Button>
-   </div>
-  </CardHeader>
+  <CardHeader className="gap-4 sm:flex-row sm:items-center sm:justify-between"><div className="space-y-1"><CardTitle>{t.title}</CardTitle><CardDescription>{t.description}</CardDescription></div><div className="flex flex-wrap items-center gap-2"><div className="w-full min-w-48 sm:w-64"><Select value={hostID} onValueChange={value=>{const next=value??"";setHostID(next);setRemotePath(".");setEntries([]);setError("");if(next)void load(next,".");}}><SelectTrigger aria-label={t.host}><SelectValue placeholder={t.choose}/></SelectTrigger><SelectContent>{hosts.map(host=><SelectItem key={host.id} value={host.id}>{host.name} · {host.hostname}</SelectItem>)}</SelectContent></Select></div><Button variant="outline" size="icon" aria-label={t.refresh} disabled={!hostID||loading||busy} onClick={()=>void load(hostID,remotePath)}><RefreshCw className={`size-4 ${loading?"animate-spin":""}`}/></Button></div></CardHeader>
   <CardContent className="space-y-4">
-   {!hostID ? <div className="flex min-h-64 flex-col items-center justify-center gap-3 rounded-lg border border-dashed text-center"><Server className="size-8 text-muted-foreground"/><p className="text-sm text-muted-foreground">{hosts.length ? t.selectHost : (locale==="ar"?"أضف خادم SSH أولاً.":"Add an SSH host first.")}</p></div> : <>
-    <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/30 px-3 py-2 text-sm">
-     <Button variant="ghost" size="sm" className="h-7 px-2" onClick={()=>goTo(remotePath.startsWith("/")?"/":".")}><Home className="size-3.5"/></Button>
-     {parts.map((part,index)=><span key={`${index}-${part}`} className="flex items-center gap-1 text-muted-foreground"><span>/</span><Button variant="ghost" size="sm" className="h-7 px-1.5 text-foreground" onClick={()=>goTo(`${remotePath.startsWith("/")?"/":""}${parts.slice(0,index+1).join("/")}`)}>{part}</Button></span>)}
-     <Badge variant="outline" className="ms-auto max-w-full truncate font-mono">{remotePath}</Badge>
-    </div>
-    {loading ? <div className="space-y-2">{[1,2,3,4].map(n=><Skeleton key={n} className="h-11 w-full"/>)}</div> : error ? <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">{error}<p className="mt-2 text-xs">{t.trust}</p></div> : <Table>
-     <TableHeader><TableRow><TableHead>{t.name}</TableHead><TableHead className="w-28">{t.size}</TableHead><TableHead className="hidden sm:table-cell">{t.modified}</TableHead><TableHead className="w-24">{locale==="ar"?"النوع":"Type"}</TableHead></TableRow></TableHeader>
-     <TableBody>
-      {parts.length>0 && <TableRow className="cursor-pointer" onClick={parentPath}><TableCell className="font-medium">..</TableCell><TableCell>—</TableCell><TableCell className="hidden sm:table-cell">—</TableCell><TableCell>—</TableCell></TableRow>}
-      {entries.map(entry=><TableRow key={entry.path} className={entry.is_dir?"cursor-pointer":""} onClick={()=>entry.is_dir&&goTo(entry.path)}>
-       <TableCell><span className="flex items-center gap-2"><span className="grid size-7 place-items-center rounded-md bg-muted">{entry.is_dir?<Folder className="size-4 text-primary"/>:<File className="size-4 text-muted-foreground"/>}</span><span className="truncate font-medium">{entry.name}</span></span></TableCell>
-       <TableCell className="text-xs tabular-nums text-muted-foreground">{entry.is_dir?"—":formatSize(entry.size)}</TableCell>
-       <TableCell className="hidden sm:table-cell text-xs text-muted-foreground">{new Date(entry.modified_at).toLocaleString(locale==="ar"?"ar-YE":"en-US")}</TableCell>
-       <TableCell><Badge variant="secondary">{entry.is_dir?t.directory:t.file}</Badge></TableCell>
-      </TableRow>)}
-      {!entries.length && !parts.length && <TableRow><TableCell colSpan={4} className="h-28 text-center text-muted-foreground">{t.empty}</TableCell></TableRow>}
-     </TableBody>
-    </Table>}
-    {selectedHost && <p className="text-xs text-muted-foreground">{selectedHost.username}@{selectedHost.hostname} · SFTP</p>}
+   {!hostID?<div className="flex min-h-64 flex-col items-center justify-center gap-3 rounded-lg border border-dashed text-center"><Server className="size-8 text-muted-foreground"/><p className="text-sm text-muted-foreground">{hosts.length?t.selectHost:(locale==="ar"?"أضف خادم SSH أولاً.":"Add an SSH host first.")}</p></div>:<>
+    <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/30 px-3 py-2 text-sm"><Button variant="ghost" size="sm" className="h-7 px-2" onClick={()=>goTo(remotePath.startsWith("/")?"/":".")}><Home className="size-3.5"/></Button>{parts.map((part,index)=><span key={`${index}-${part}`} className="flex items-center gap-1 text-muted-foreground"><span>/</span><Button variant="ghost" size="sm" className="h-7 px-1.5 text-foreground" onClick={()=>goTo(`${remotePath.startsWith("/")?"/":""}${parts.slice(0,index+1).join("/")}`)}>{part}</Button></span>)}<Badge variant="outline" className="ms-auto max-w-full truncate font-mono">{remotePath}</Badge></div>
+    <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" disabled={busy||loading} onClick={()=>openAction("mkdir")}><FolderPlus className="size-4"/>{t.newFolder}</Button><Button size="sm" variant="outline" disabled={busy||loading} onClick={()=>uploadRef.current?.click()}><Upload className="size-4"/>{t.upload}</Button><input ref={uploadRef} type="file" className="hidden" onChange={event=>void uploadFile(event.target.files?.[0])}/></div>
+    {loading?<div className="space-y-2">{[1,2,3,4].map(n=><Skeleton key={n} className="h-11 w-full"/>)}</div>:error?<div className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">{error}<p className="mt-2 text-xs">{t.trust}</p></div>:<Table><TableHeader><TableRow><TableHead>{t.name}</TableHead><TableHead className="w-24">{t.size}</TableHead><TableHead className="hidden sm:table-cell">{t.modified}</TableHead><TableHead className="w-24">{locale==="ar"?"النوع":"Type"}</TableHead><TableHead className="w-28"/></TableRow></TableHeader><TableBody>
+     {parts.length>0&&<TableRow className="cursor-pointer" onClick={parentPath}><TableCell className="font-medium">..</TableCell><TableCell>—</TableCell><TableCell className="hidden sm:table-cell">—</TableCell><TableCell>—</TableCell><TableCell/></TableRow>}
+     {entries.map(entry=><TableRow key={entry.path} className={entry.is_dir?"cursor-pointer":""} onClick={()=>entry.is_dir&&goTo(entry.path)}><TableCell><span className="flex items-center gap-2"><span className="grid size-7 place-items-center rounded-md bg-muted">{entry.is_dir?<Folder className="size-4 text-primary"/>:<File className="size-4 text-muted-foreground"/>}</span><span className="truncate font-medium">{entry.name}</span></span></TableCell><TableCell className="text-xs tabular-nums text-muted-foreground">{entry.is_dir?"—":formatSize(entry.size)}</TableCell><TableCell className="hidden sm:table-cell text-xs text-muted-foreground">{new Date(entry.modified_at).toLocaleString(locale==="ar"?"ar-YE":"en-US")}</TableCell><TableCell><Badge variant="secondary">{entry.is_dir?t.directory:t.file}</Badge></TableCell><TableCell><div className="flex items-center justify-end gap-1" onClick={event=>event.stopPropagation()}>{!entry.is_dir&&<Button size="icon-xs" variant="ghost" aria-label={t.download} title={t.download} onClick={()=>void downloadFile(entry)}><Download/></Button>}<Button size="icon-xs" variant="ghost" aria-label={t.rename} title={t.rename} onClick={()=>openAction("rename",entry)}><Pencil/></Button><Button size="icon-xs" variant="ghost" className="text-destructive hover:text-destructive" aria-label={t.remove} title={t.remove} onClick={()=>setDeleteTarget(entry)}><Trash2/></Button></div></TableCell></TableRow>)}
+     {!entries.length&&!parts.length&&<TableRow><TableCell colSpan={5} className="h-28 text-center text-muted-foreground">{t.empty}</TableCell></TableRow>}
+    </TableBody></Table>}
+    {selectedHost&&<p className="text-xs text-muted-foreground">{selectedHost.username}@{selectedHost.hostname} · SFTP</p>}
    </>}
   </CardContent>
+  <Dialog open={action!==null} onOpenChange={open=>{if(!open)setAction(null);}}><DialogContent><DialogHeader><DialogTitle>{action==="mkdir"?t.newFolder:t.rename}</DialogTitle><DialogDescription>{action==="mkdir"?t.folderName:t.newName}</DialogDescription></DialogHeader><form onSubmit={event=>void submitAction(event)} className="space-y-4"><Input autoFocus value={name} onChange={event=>setName(event.target.value)} maxLength={255} required aria-label={action==="mkdir"?t.folderName:t.newName}/><DialogFooter><Button type="button" variant="outline" onClick={()=>setAction(null)}>{t.cancel}</Button><Button type="submit" disabled={busy||!name.trim()}>{busy?t.save:action==="mkdir"?t.create:t.save}</Button></DialogFooter></form></DialogContent></Dialog>
+  <Dialog open={deleteTarget!==null} onOpenChange={open=>{if(!open)setDeleteTarget(null);}}><DialogContent><DialogHeader><DialogTitle>{t.deleteConfirm}</DialogTitle><DialogDescription>{deleteTarget?.name} — {t.deleteDesc}</DialogDescription></DialogHeader><DialogFooter><Button variant="outline" onClick={()=>setDeleteTarget(null)}>{t.cancel}</Button><Button variant="destructive" disabled={busy} onClick={()=>void deleteFile()}>{t.remove}</Button></DialogFooter></DialogContent></Dialog>
  </Card>;
 }

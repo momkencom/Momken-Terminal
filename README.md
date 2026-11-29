@@ -52,3 +52,7 @@ Password and unencrypted private-key authentication are supported. SSH agent aut
 ### Remote file browser (SFTP)
 
 The Files workspace lists directories over a short-lived SSH/SFTP connection using the same saved host credentials and strict `known_hosts` verification as the terminal. The API endpoint is `GET /api/v1/hosts/{id}/files?path=.` and returns the canonical remote path plus directory entries. Remote paths are normalized as POSIX paths and NUL bytes are rejected. The browser does not bypass remote account permissions; the SSH user can only access files permitted by the remote server. Add the expected host key to the configured `SSH_KNOWN_HOSTS` file before connecting.
+
+### SFTP file operations
+
+The Files workspace supports directory creation, file upload (100 MiB maximum), file download (25 MiB maximum), rename, and delete. Uploads do not overwrite existing files; rename rejects an existing destination. Delete requires confirmation in the UI and removes files or empty directories (non-empty directories must first be emptied). Remote operations use the saved SSH credential, per-user host ownership checks, and strict host-key verification. Downloads are size-limited in memory; large-file streaming and recursive directory operations are intentionally not enabled in this release.

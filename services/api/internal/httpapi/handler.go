@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"mime"
 	"net/http"
 	"os"
+	"path"
 	"strings"
 
 	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/hosts"
@@ -35,6 +37,11 @@ func NewWithDB(db *sql.DB, encryptionKey []byte, userEmail string) http.Handler 
 		mux.HandleFunc("GET /api/v1/hosts", h.listHosts)
 		mux.HandleFunc("POST /api/v1/hosts", h.createHost)
 		mux.HandleFunc("GET /api/v1/hosts/{id}/files", h.listRemoteFiles)
+		mux.HandleFunc("POST /api/v1/hosts/{id}/files/upload", h.uploadRemoteFile)
+		mux.HandleFunc("GET /api/v1/hosts/{id}/files/download", h.downloadRemoteFile)
+		mux.HandleFunc("POST /api/v1/hosts/{id}/files/mkdir", h.makeRemoteDirectory)
+		mux.HandleFunc("POST /api/v1/hosts/{id}/files/rename", h.renameRemoteFile)
+		mux.HandleFunc("DELETE /api/v1/hosts/{id}/files", h.deleteRemoteFile)
 		mux.HandleFunc("POST /api/v1/terminal/sessions", h.createTerminalSession)
 		mux.HandleFunc("GET /api/v1/terminal/sessions/{id}/stream", h.terminalStream)
 		mux.HandleFunc("POST /api/v1/terminal/sessions/{id}/input", h.terminalInput)
@@ -402,31 +409,39 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	_ = json.NewEncoder(w).Encode(value)
 }
 
-func (h *Handler) listRemoteFiles(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) ownedSSHHost(w http.ResponseWriter, r *http.Request) (terminal.HostConfig, bool) {
 	userID, err := h.localUserID(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "local user is not initialized")
-		return
+		return terminal.HostConfig{}, false
 	}
 	var host terminal.HostConfig
 	var encrypted []byte
 	err = h.db.QueryRowContext(r.Context(), `SELECT hostname, port, username, auth_type, credential_ciphertext FROM hosts WHERE id = $1 AND user_id = $2`, r.PathValue("id"), userID).Scan(&host.Hostname, &host.Port, &host.Username, &host.AuthType, &encrypted)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "host not found")
-		return
+		return terminal.HostConfig{}, false
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not load SSH host")
-		return
+		return terminal.HostConfig{}, false
 	}
 	if len(encrypted) > 0 {
 		host.Credential, err = secretbox.Decrypt(h.encryptionKey, string(encrypted))
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "stored SSH credential could not be decrypted")
-			return
+			return terminal.HostConfig{}, false
 		}
 	} else if host.AuthType != "agent" {
 		writeError(w, http.StatusUnprocessableEntity, "SSH credentials are missing for this host")
+		return terminal.HostConfig{}, false
+	}
+	return host, true
+}
+
+func (h *Handler) listRemoteFiles(w http.ResponseWriter, r *http.Request) {
+	host, ok := h.ownedSSHHost(w, r)
+	if !ok {
 		return
 	}
 	entries, cleanPath, err := h.sessions.ListFiles(r.Context(), host, r.URL.Query().Get("path"))
@@ -435,4 +450,122 @@ func (h *Handler) listRemoteFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"path": cleanPath, "entries": entries})
+}
+
+type remotePathInput struct {
+	Path string `json:"path"`
+}
+type remoteRenameInput struct {
+	OldPath string `json:"old_path"`
+	NewPath string `json:"new_path"`
+}
+
+func (h *Handler) makeRemoteDirectory(w http.ResponseWriter, r *http.Request) {
+	var input remotePathInput
+	if err := decodeRemoteJSON(w, r, &input); err != nil {
+		return
+	}
+	host, ok := h.ownedSSHHost(w, r)
+	if !ok {
+		return
+	}
+	if err := h.sessions.MakeDirectory(r.Context(), host, input.Path); err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+func (h *Handler) renameRemoteFile(w http.ResponseWriter, r *http.Request) {
+	var input remoteRenameInput
+	if err := decodeRemoteJSON(w, r, &input); err != nil {
+		return
+	}
+	host, ok := h.ownedSSHHost(w, r)
+	if !ok {
+		return
+	}
+	if err := h.sessions.RenameFile(r.Context(), host, input.OldPath, input.NewPath); err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+func (h *Handler) deleteRemoteFile(w http.ResponseWriter, r *http.Request) {
+	host, ok := h.ownedSSHHost(w, r)
+	if !ok {
+		return
+	}
+	if err := h.sessions.DeleteFile(r.Context(), host, r.URL.Query().Get("path")); err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+func (h *Handler) uploadRemoteFile(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, (100<<20)+(1<<20))
+	if err := r.ParseMultipartForm(8 << 20); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid upload or file exceeds 100 MiB")
+		return
+	}
+	if r.MultipartForm != nil {
+		defer r.MultipartForm.RemoveAll()
+	}
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "upload file is required")
+		return
+	}
+	defer file.Close()
+	if header.Size > 100<<20 {
+		writeError(w, http.StatusRequestEntityTooLarge, "file exceeds the 100 MiB upload limit")
+		return
+	}
+	if err := terminal.ValidateRemoteName(path.Base(header.Filename)); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid uploaded file name")
+		return
+	}
+	target, err := terminal.JoinRemotePath(r.FormValue("path"), path.Base(header.Filename))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	host, ok := h.ownedSSHHost(w, r)
+	if !ok {
+		return
+	}
+	if err := h.sessions.UploadFile(r.Context(), host, target, file); err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusCreated)
+}
+func (h *Handler) downloadRemoteFile(w http.ResponseWriter, r *http.Request) {
+	host, ok := h.ownedSSHHost(w, r)
+	if !ok {
+		return
+	}
+	data, name, err := h.sessions.DownloadFile(r.Context(), host, r.URL.Query().Get("path"))
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Length", fmt.Sprint(len(data)))
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
+}
+func decodeRemoteJSON(w http.ResponseWriter, r *http.Request, dst any) error {
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(dst); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid file operation payload")
+		return err
+	}
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		writeError(w, http.StatusBadRequest, "request must contain one JSON object")
+		return errors.New("extra JSON payload")
+	}
+	return nil
 }
