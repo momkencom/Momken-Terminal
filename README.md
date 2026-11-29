@@ -25,7 +25,7 @@ A self-hostable, web-first infrastructure workspace inspired by modern SSH clien
 
 1. Copy `.env.example` to `.env` and set a random PostgreSQL password plus a 32-byte encryption key (`openssl rand -hex 32`). Keep `.env` private; it is git-ignored.
 2. Start PostgreSQL 17 on `127.0.0.1:5433` (the development server uses an isolated `momken-terminal-postgres` container and `momken-terminal-pgdata` volume).
-3. Apply `services/api/migrations/001_initial.sql`.
+3. Apply migrations in order: `services/api/migrations/001_initial.sql`, then `services/api/migrations/002_ssh_keys.sql`.
 4. Start the API: `cd services/api && go run ./cmd/api`.
 5. Start the web app: `cd apps/web && npm install && npm run dev`.
 
@@ -60,3 +60,8 @@ The Files workspace supports directory creation, file upload (100 MiB maximum), 
 ### Remote text editor and previews
 
 The SFTP file browser includes a Monaco-based editor with language detection for common source/configuration formats, multiple open-file tabs, light/dark themes, and UTF-8 editing up to 2 MiB. Saves use optimistic SHA-256 version checks and create a timestamped backup in a sibling `.momken-backups/` directory before replacing the original. Image (PNG, JPEG, GIF, WebP, SVG, BMP, ICO) and PDF previews reuse the bounded 25 MiB download endpoint; other file types are not previewed. The editor's browser-side test suite runs with `npm run test` in `apps/web`.
+
+
+### SSH key vault
+
+The SSH Keys workspace can generate Ed25519 OpenSSH keys or import an existing OpenSSH private key (including passphrase-protected keys). Private key material is encrypted with the server's AES-256-GCM credential key before it is stored in PostgreSQL. The create/import response returns the private key once so the owner can copy it; list responses contain only metadata, public key material and the SHA-256 fingerprint. Private keys are never sent to the browser as part of normal list operations. Deleting a vault entry permanently removes its encrypted key record. Key deployment to remote `authorized_keys` and attaching vault keys to saved hosts are not enabled yet.

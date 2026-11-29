@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/hosts"
+	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/keyvault"
 	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/secretbox"
 	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/terminal"
 )
@@ -35,6 +36,9 @@ func NewWithDB(db *sql.DB, encryptionKey []byte, userEmail string) http.Handler 
 	mux.HandleFunc("GET /api/v1", h.info)
 	if db != nil {
 		mux.HandleFunc("GET /api/v1/hosts", h.listHosts)
+		mux.HandleFunc("GET /api/v1/keys", h.listSSHKeys)
+		mux.HandleFunc("POST /api/v1/keys", h.createSSHKey)
+		mux.HandleFunc("DELETE /api/v1/keys/{id}", h.deleteSSHKey)
 		mux.HandleFunc("POST /api/v1/hosts", h.createHost)
 		mux.HandleFunc("GET /api/v1/hosts/{id}/files", h.listRemoteFiles)
 		mux.HandleFunc("POST /api/v1/hosts/{id}/files/upload", h.uploadRemoteFile)
@@ -160,7 +164,7 @@ type terminalInput struct {
 }
 
 func (h *Handler) createTerminalSession(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	r.Body = http.MaxBytesReader(w, r.Body, 20<<10)
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	var input createTerminalInput
@@ -618,7 +622,7 @@ func decodeEditorJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 }
 
 func decodeRemoteJSON(w http.ResponseWriter, r *http.Request, dst any) error {
-	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	r.Body = http.MaxBytesReader(w, r.Body, 20<<10)
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(dst); err != nil {
@@ -630,4 +634,128 @@ func decodeRemoteJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 		return errors.New("extra JSON payload")
 	}
 	return nil
+}
+
+type sshKeyInput struct {
+	Name       string `json:"name"`
+	Mode       string `json:"mode"`
+	PrivateKey string `json:"private_key"`
+	Passphrase string `json:"passphrase"`
+}
+
+type sshKeyRecord struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	KeyType     string `json:"key_type"`
+	PublicKey   string `json:"public_key"`
+	Fingerprint string `json:"fingerprint"`
+	CreatedAt   string `json:"created_at"`
+}
+
+func (h *Handler) listSSHKeys(w http.ResponseWriter, r *http.Request) {
+	userID, err := h.localUserID(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "local user is not initialized")
+		return
+	}
+	rows, err := h.db.QueryContext(r.Context(), `SELECT id::text, name, key_type, public_key, fingerprint, created_at::text FROM ssh_keys WHERE user_id = $1 ORDER BY created_at DESC`, userID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not load SSH keys")
+		return
+	}
+	defer rows.Close()
+	items := make([]sshKeyRecord, 0)
+	for rows.Next() {
+		var item sshKeyRecord
+		if err := rows.Scan(&item.ID, &item.Name, &item.KeyType, &item.PublicKey, &item.Fingerprint, &item.CreatedAt); err != nil {
+			writeError(w, http.StatusInternalServerError, "could not read SSH keys")
+			return
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		writeError(w, http.StatusInternalServerError, "could not read SSH keys")
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (h *Handler) createSSHKey(w http.ResponseWriter, r *http.Request) {
+	var input sshKeyInput
+	if err := decodeRemoteJSON(w, r, &input); err != nil {
+		return
+	}
+	input.Name = strings.TrimSpace(input.Name)
+	if input.Name == "" || len(input.Name) > 80 {
+		writeError(w, http.StatusBadRequest, "key name must be between 1 and 80 characters")
+		return
+	}
+	var generated keyvault.Key
+	var err error
+	switch input.Mode {
+	case "generate":
+		if input.PrivateKey != "" || input.Passphrase != "" {
+			writeError(w, http.StatusBadRequest, "generated keys do not accept imported key material")
+			return
+		}
+		generated, err = keyvault.Generate(input.Name)
+	case "import":
+		if len(input.PrivateKey) == 0 || len(input.PrivateKey) > 16<<10 {
+			writeError(w, http.StatusBadRequest, "private key is required and must not exceed 16 KiB")
+			return
+		}
+		if len(input.Passphrase) > 1024 {
+			writeError(w, http.StatusBadRequest, "passphrase is too long")
+			return
+		}
+		generated, err = keyvault.Import(input.PrivateKey, input.Passphrase, input.Name)
+	default:
+		writeError(w, http.StatusBadRequest, "mode must be generate or import")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	sealed, err := secretbox.Encrypt(h.encryptionKey, generated.PrivateKey)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "private key encryption failed")
+		return
+	}
+	userID, err := h.localUserID(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "local user is not initialized")
+		return
+	}
+	var item sshKeyRecord
+	err = h.db.QueryRowContext(r.Context(), `INSERT INTO ssh_keys (user_id, name, key_type, public_key, fingerprint, private_key_ciphertext) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id::text, name, key_type, public_key, fingerprint, created_at::text`, userID, generated.Name, generated.KeyType, generated.PublicKey, generated.Fingerprint, []byte(sealed)).Scan(&item.ID, &item.Name, &item.KeyType, &item.PublicKey, &item.Fingerprint, &item.CreatedAt)
+	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "unique") {
+			writeError(w, http.StatusConflict, "this SSH key is already saved")
+			return
+		}
+		log.Printf("create SSH key failed: %v", err)
+		writeError(w, http.StatusInternalServerError, "could not save SSH key")
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"key": item, "private_key": generated.PrivateKey, "warning": "Copy this private key now. It will not be shown again."})
+}
+
+func (h *Handler) deleteSSHKey(w http.ResponseWriter, r *http.Request) {
+	userID, err := h.localUserID(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "local user is not initialized")
+		return
+	}
+	result, err := h.db.ExecContext(r.Context(), `DELETE FROM ssh_keys WHERE id = $1 AND user_id = $2`, r.PathValue("id"), userID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not delete SSH key")
+		return
+	}
+	count, err := result.RowsAffected()
+	if err != nil || count == 0 {
+		writeError(w, http.StatusNotFound, "SSH key not found")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
