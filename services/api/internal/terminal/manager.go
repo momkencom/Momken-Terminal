@@ -13,13 +13,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 	"golang.org/x/crypto/ssh/knownhosts"
 )
 
 type HostConfig struct {
+	ID             string
+	JumpHosts      []HostConfig
 	Hostname       string
 	Port           int
 	Username       string
@@ -36,17 +37,19 @@ type Manager struct {
 }
 
 type Session struct {
-	id        string
-	client    *ssh.Client
-	session   *ssh.Session
-	stdin     io.WriteCloser
-	agentConn net.Conn
-	output    chan []byte
-	done      chan struct{}
-	closeOnce sync.Once
-	writeMu   sync.Mutex
-	tunnelMu  sync.Mutex
-	tunnels   map[string]*activeTunnel
+	id          string
+	client      *ssh.Client
+	session     *ssh.Session
+	stdin       io.WriteCloser
+	agentConn   net.Conn
+	jumpClients []*ssh.Client
+	agentConns  []net.Conn
+	output      chan []byte
+	done        chan struct{}
+	closeOnce   sync.Once
+	writeMu     sync.Mutex
+	tunnelMu    sync.Mutex
+	tunnels     map[string]*activeTunnel
 }
 
 func NewManager(knownHostsPath string) *Manager {
@@ -72,38 +75,55 @@ func (m *Manager) Start(ctx context.Context, id string, host HostConfig, size Di
 	if host.Hostname == "" || host.Username == "" || host.Port < 1 || host.Port > 65535 {
 		return nil, errors.New("invalid SSH host configuration")
 	}
-	callback, err := m.hostKeyCallback(host.TrustedHostKey)
-	if err != nil {
+	if err := ValidateJumpChain(host); err != nil {
 		return nil, err
 	}
-	auth, agentConn, err := sshAuth(host)
+	jumpClients := make([]*ssh.Client, 0, len(host.JumpHosts))
+	agentConns := make([]net.Conn, 0, len(host.JumpHosts)+1)
+	var via *ssh.Client
+	for _, jump := range host.JumpHosts {
+		jumpClient, agentConn, connectErr := m.dialSSH(ctx, jump, via)
+		if connectErr != nil {
+			for _, c := range jumpClients {
+				_ = c.Close()
+			}
+			for _, c := range agentConns {
+				_ = c.Close()
+			}
+			return nil, fmt.Errorf("SSH jump host %q connection failed: %w", jump.ID, connectErr)
+		}
+		jumpClients = append(jumpClients, jumpClient)
+		if agentConn != nil {
+			agentConns = append(agentConns, agentConn)
+		}
+		via = jumpClient
+	}
+	client, agentConn, err := m.dialSSH(ctx, host, via)
 	if err != nil {
+		for _, c := range jumpClients {
+			_ = c.Close()
+		}
+		for _, c := range agentConns {
+			_ = c.Close()
+		}
 		return nil, err
 	}
-	address := net.JoinHostPort(host.Hostname, strconv.Itoa(host.Port))
-	dialer := net.Dialer{Timeout: m.timeout}
-	conn, err := dialer.DialContext(ctx, "tcp", address)
-	if err != nil {
-		if agentConn != nil {
-			_ = agentConn.Close()
+	if agentConn != nil {
+		agentConns = append(agentConns, agentConn)
+	}
+	chainTransferred := false
+	defer func() {
+		if chainTransferred {
+			return
 		}
-		return nil, fmt.Errorf("SSH connection failed: %w", err)
-	}
-	config := &ssh.ClientConfig{
-		User:            host.Username,
-		Auth:            []ssh.AuthMethod{auth},
-		HostKeyCallback: callback,
-		Timeout:         m.timeout,
-	}
-	sshConn, channels, requests, err := ssh.NewClientConn(conn, address, config)
-	if err != nil {
-		_ = conn.Close()
-		if agentConn != nil {
-			_ = agentConn.Close()
+		_ = client.Close()
+		for i := len(jumpClients) - 1; i >= 0; i-- {
+			_ = jumpClients[i].Close()
 		}
-		return nil, fmt.Errorf("SSH handshake failed: %w", err)
-	}
-	client := ssh.NewClient(sshConn, channels, requests)
+		for _, conn := range agentConns {
+			_ = conn.Close()
+		}
+	}()
 	sshSession, err := client.NewSession()
 	if err != nil {
 		_ = client.Close()
@@ -162,7 +182,7 @@ func (m *Manager) Start(ctx context.Context, id string, host HostConfig, size Di
 	}
 
 	active := &Session{
-		id: id, client: client, session: sshSession, stdin: stdin, agentConn: agentConn,
+		id: id, client: client, session: sshSession, stdin: stdin, jumpClients: jumpClients, agentConns: agentConns,
 		output: make(chan []byte, 128), done: make(chan struct{}),
 	}
 	m.mu.Lock()
@@ -173,12 +193,47 @@ func (m *Manager) Start(ctx context.Context, id string, host HostConfig, size Di
 	}
 	m.sessions[id] = active
 	m.mu.Unlock()
+	chainTransferred = true
 
 	go active.copyOutput(stdout)
 	go active.copyOutput(stderr)
 	go active.keepAlive(m, id)
 	go func() { _ = sshSession.Wait(); m.remove(id, active); active.finish() }()
 	return active, nil
+}
+
+func (m *Manager) dialSSH(ctx context.Context, host HostConfig, via *ssh.Client) (*ssh.Client, net.Conn, error) {
+	callback, err := m.hostKeyCallback(host.TrustedHostKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	auth, agentConn, err := sshAuth(host)
+	if err != nil {
+		return nil, nil, err
+	}
+	address := net.JoinHostPort(host.Hostname, strconv.Itoa(host.Port))
+	var conn net.Conn
+	if via != nil {
+		conn, err = via.Dial("tcp", address)
+	} else {
+		conn, err = (&net.Dialer{Timeout: m.timeout}).DialContext(ctx, "tcp", address)
+	}
+	if err != nil {
+		if agentConn != nil {
+			_ = agentConn.Close()
+		}
+		return nil, nil, fmt.Errorf("SSH connection failed: %w", err)
+	}
+	config := &ssh.ClientConfig{User: host.Username, Auth: []ssh.AuthMethod{auth}, HostKeyCallback: callback, Timeout: m.timeout}
+	sshConn, channels, requests, err := ssh.NewClientConn(conn, address, config)
+	if err != nil {
+		_ = conn.Close()
+		if agentConn != nil {
+			_ = agentConn.Close()
+		}
+		return nil, nil, fmt.Errorf("SSH handshake failed: %w", err)
+	}
+	return ssh.NewClient(sshConn, channels, requests), agentConn, nil
 }
 
 func (m *Manager) hostKeyCallback(pinned []byte) (ssh.HostKeyCallback, error) {
@@ -338,8 +393,11 @@ func (s *Session) finish() {
 		_ = s.stdin.Close()
 		_ = s.session.Close()
 		_ = s.client.Close()
-		if s.agentConn != nil {
-			_ = s.agentConn.Close()
+		for i := len(s.jumpClients) - 1; i >= 0; i-- {
+			_ = s.jumpClients[i].Close()
+		}
+		for _, conn := range s.agentConns {
+			_ = conn.Close()
 		}
 	})
 }
@@ -350,41 +408,11 @@ func (m *Manager) ListFiles(ctx context.Context, host HostConfig, remotePath str
 	if err != nil {
 		return nil, "", err
 	}
-	callback, err := m.hostKeyCallback(host.TrustedHostKey)
+	sftpClient, closeFn, err := m.openSFTP(ctx, host)
 	if err != nil {
 		return nil, "", err
 	}
-	auth, agentConn, err := sshAuth(host)
-	if err != nil {
-		return nil, "", err
-	}
-	address := net.JoinHostPort(host.Hostname, strconv.Itoa(host.Port))
-	conn, err := (&net.Dialer{Timeout: m.timeout}).DialContext(ctx, "tcp", address)
-	if err != nil {
-		if agentConn != nil {
-			_ = agentConn.Close()
-		}
-		return nil, "", fmt.Errorf("SSH connection failed: %w", err)
-	}
-	config := &ssh.ClientConfig{User: host.Username, Auth: []ssh.AuthMethod{auth}, HostKeyCallback: callback, Timeout: m.timeout}
-	sshConn, channels, requests, err := ssh.NewClientConn(conn, address, config)
-	if err != nil {
-		_ = conn.Close()
-		if agentConn != nil {
-			_ = agentConn.Close()
-		}
-		return nil, "", fmt.Errorf("SSH handshake failed: %w", err)
-	}
-	client := ssh.NewClient(sshConn, channels, requests)
-	defer client.Close()
-	if agentConn != nil {
-		defer agentConn.Close()
-	}
-	sftpClient, err := sftp.NewClient(client)
-	if err != nil {
-		return nil, "", fmt.Errorf("could not open SFTP subsystem: %w", err)
-	}
-	defer sftpClient.Close()
+	defer closeFn()
 	entries, err := sftpClient.ReadDir(cleanPath)
 	if err != nil {
 		return nil, "", fmt.Errorf("could not list remote directory: %w", err)

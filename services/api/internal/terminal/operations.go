@@ -8,7 +8,6 @@ import (
 	"net"
 	"os"
 	"path"
-	"strconv"
 	"strings"
 	"time"
 
@@ -40,46 +39,47 @@ func (m *Manager) openSFTP(ctx context.Context, host HostConfig) (*sftp.Client, 
 	if host.Hostname == "" || host.Username == "" || host.Port < 1 || host.Port > 65535 {
 		return nil, nil, errors.New("invalid SSH host configuration")
 	}
-	callback, err := m.hostKeyCallback(host.TrustedHostKey)
-	if err != nil {
+	if err := ValidateJumpChain(host); err != nil {
 		return nil, nil, err
 	}
-	auth, agentConn, err := sshAuth(host)
+	jumpClients := make([]*ssh.Client, 0, len(host.JumpHosts))
+	agentConns := make([]net.Conn, 0, len(host.JumpHosts)+1)
+	cleanupChain := func() {
+		for i := len(jumpClients) - 1; i >= 0; i-- {
+			_ = jumpClients[i].Close()
+		}
+		for _, c := range agentConns {
+			_ = c.Close()
+		}
+	}
+	var via *ssh.Client
+	for _, jump := range host.JumpHosts {
+		client, agentConn, err := m.dialSSH(ctx, jump, via)
+		if err != nil {
+			cleanupChain()
+			return nil, nil, fmt.Errorf("SSH jump host %q connection failed: %w", jump.ID, err)
+		}
+		jumpClients = append(jumpClients, client)
+		if agentConn != nil {
+			agentConns = append(agentConns, agentConn)
+		}
+		via = client
+	}
+	client, agentConn, err := m.dialSSH(ctx, host, via)
 	if err != nil {
+		cleanupChain()
 		return nil, nil, err
 	}
-	address := net.JoinHostPort(host.Hostname, strconv.Itoa(host.Port))
-	conn, err := (&net.Dialer{Timeout: m.timeout}).DialContext(ctx, "tcp", address)
-	if err != nil {
-		if agentConn != nil {
-			_ = agentConn.Close()
-		}
-		return nil, nil, fmt.Errorf("SSH connection failed: %w", err)
+	if agentConn != nil {
+		agentConns = append(agentConns, agentConn)
 	}
-	sshConn, channels, requests, err := ssh.NewClientConn(conn, address, &ssh.ClientConfig{User: host.Username, Auth: []ssh.AuthMethod{auth}, HostKeyCallback: callback, Timeout: m.timeout})
-	if err != nil {
-		_ = conn.Close()
-		if agentConn != nil {
-			_ = agentConn.Close()
-		}
-		return nil, nil, fmt.Errorf("SSH handshake failed: %w", err)
-	}
-	client := ssh.NewClient(sshConn, channels, requests)
 	sftpClient, err := sftp.NewClient(client)
 	if err != nil {
 		_ = client.Close()
-		if agentConn != nil {
-			_ = agentConn.Close()
-		}
+		cleanupChain()
 		return nil, nil, fmt.Errorf("could not open SFTP subsystem: %w", err)
 	}
-	cleanup := func() {
-		_ = sftpClient.Close()
-		_ = client.Close()
-		if agentConn != nil {
-			_ = agentConn.Close()
-		}
-	}
+	cleanup := func() { _ = sftpClient.Close(); _ = client.Close(); cleanupChain() }
 	return sftpClient, cleanup, nil
 }
 

@@ -12,6 +12,7 @@ type HostInput struct {
 	Username   string `json:"username"`
 	AuthType   string `json:"auth_type"`
 	KeyID      string `json:"key_id"`
+	JumpHostID string `json:"jump_host_id"`
 	Credential string `json:"credential"`
 	Notes      string `json:"notes"`
 }
@@ -20,6 +21,7 @@ func (in *HostInput) Validate() error {
 	in.Name = strings.TrimSpace(in.Name)
 	in.Hostname = strings.TrimSpace(in.Hostname)
 	in.Username = strings.TrimSpace(in.Username)
+	in.JumpHostID = strings.TrimSpace(in.JumpHostID)
 	if in.Name == "" || in.Hostname == "" || in.Username == "" {
 		return errors.New("name, hostname and username are required")
 	}
@@ -62,6 +64,7 @@ type Host struct {
 	Username                  string   `json:"username"`
 	AuthType                  string   `json:"auth_type"`
 	KeyID                     string   `json:"key_id,omitempty"`
+	JumpHostID                string   `json:"jump_host_id,omitempty"`
 	Tags                      []string `json:"tags"`
 	Notes                     string   `json:"notes"`
 	CreatedAt                 string   `json:"created_at"`

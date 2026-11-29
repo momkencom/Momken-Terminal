@@ -93,7 +93,7 @@ func (h *Handler) listHosts(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "local user is not initialized")
 		return
 	}
-	rows, err := h.db.QueryContext(r.Context(), `SELECT id::text, name, hostname, port, username, auth_type, COALESCE(ssh_key_id::text, ''), COALESCE(array_to_json(tags)::text, '[]'), notes, created_at::text, COALESCE(trusted_host_key_fingerprint, '') FROM hosts WHERE user_id = $1 ORDER BY name`, userID)
+	rows, err := h.db.QueryContext(r.Context(), `SELECT id::text, name, hostname, port, username, auth_type, COALESCE(ssh_key_id::text, ''), COALESCE(jump_host_id::text, ''), COALESCE(array_to_json(tags)::text, '[]'), notes, created_at::text, COALESCE(trusted_host_key_fingerprint, '') FROM hosts WHERE user_id = $1 ORDER BY name`, userID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not load hosts")
 		return
@@ -103,7 +103,7 @@ func (h *Handler) listHosts(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var item hosts.Host
 		var tagsJSON string
-		if err := rows.Scan(&item.ID, &item.Name, &item.Hostname, &item.Port, &item.Username, &item.AuthType, &item.KeyID, &tagsJSON, &item.Notes, &item.CreatedAt, &item.TrustedHostKeyFingerprint); err != nil {
+		if err := rows.Scan(&item.ID, &item.Name, &item.Hostname, &item.Port, &item.Username, &item.AuthType, &item.KeyID, &item.JumpHostID, &tagsJSON, &item.Notes, &item.CreatedAt, &item.TrustedHostKeyFingerprint); err != nil {
 			writeError(w, http.StatusInternalServerError, "could not read hosts")
 			return
 		}
@@ -115,6 +115,75 @@ func (h *Handler) listHosts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+func validateOwnedJumpSelection(ctx context.Context, db *sql.DB, userID, jumpID string) error {
+	seen := map[string]bool{}
+	current := jumpID
+	for depth := 1; current != ""; depth++ {
+		if depth > terminal.MaxJumpHosts {
+			return fmt.Errorf("jump chain exceeds the maximum of %d hosts", terminal.MaxJumpHosts)
+		}
+		if seen[current] {
+			return errors.New("jump chain contains a cycle")
+		}
+		seen[current] = true
+		var next sql.NullString
+		err := db.QueryRowContext(ctx, `SELECT jump_host_id::text FROM hosts WHERE id=$1 AND user_id=$2`, current, userID).Scan(&next)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errors.New("selected jump host was not found or is not owned by this user")
+		}
+		if err != nil {
+			return errors.New("could not validate selected jump host")
+		}
+		current = next.String
+	}
+	return nil
+}
+
+func loadOwnedHostConfig(ctx context.Context, db *sql.DB, encryptionKey []byte, userID, hostID string) (terminal.HostConfig, error) {
+	var target terminal.HostConfig
+	var chain []terminal.HostConfig
+	seen := map[string]bool{}
+	current := hostID
+	for depth := 0; current != ""; depth++ {
+		if seen[current] {
+			return terminal.HostConfig{}, errors.New("SSH jump chain contains a cycle")
+		}
+		seen[current] = true
+		if depth > terminal.MaxJumpHosts {
+			return terminal.HostConfig{}, fmt.Errorf("SSH jump chain exceeds the maximum of %d hosts", terminal.MaxJumpHosts)
+		}
+		var item terminal.HostConfig
+		var encrypted []byte
+		var next sql.NullString
+		err := db.QueryRowContext(ctx, `SELECT h.id::text,h.hostname,h.port,h.username,h.auth_type,COALESCE(k.private_key_ciphertext,h.credential_ciphertext),h.trusted_host_key,h.jump_host_id::text FROM hosts h LEFT JOIN ssh_keys k ON k.id=h.ssh_key_id AND k.user_id=h.user_id WHERE h.id=$1 AND h.user_id=$2`, current, userID).Scan(&item.ID, &item.Hostname, &item.Port, &item.Username, &item.AuthType, &encrypted, &item.TrustedHostKey, &next)
+		if err != nil {
+			return terminal.HostConfig{}, err
+		}
+		if len(encrypted) > 0 {
+			item.Credential, err = secretbox.Decrypt(encryptionKey, string(encrypted))
+			if err != nil {
+				return terminal.HostConfig{}, errors.New("stored SSH credential could not be decrypted")
+			}
+		} else if item.AuthType != "agent" {
+			return terminal.HostConfig{}, errors.New("SSH credentials are missing for a host in the jump chain")
+		}
+		if depth == 0 {
+			target = item
+		} else {
+			chain = append(chain, item)
+		}
+		current = next.String
+	}
+	for i, j := 0, len(chain)-1; i < j; i, j = i+1, j-1 {
+		chain[i], chain[j] = chain[j], chain[i]
+	}
+	target.JumpHosts = chain
+	if err := terminal.ValidateJumpChain(target); err != nil {
+		return terminal.HostConfig{}, err
+	}
+	return target, nil
 }
 
 func (h *Handler) createHost(w http.ResponseWriter, r *http.Request) {
@@ -153,6 +222,12 @@ func (h *Handler) createHost(w http.ResponseWriter, r *http.Request) {
 		}
 		keyID = input.KeyID
 	}
+	if input.JumpHostID != "" {
+		if err := validateOwnedJumpSelection(r.Context(), h.db, userID, input.JumpHostID); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
 	var encrypted []byte
 	if input.Credential != "" {
 		sealed, err := secretbox.Encrypt(h.encryptionKey, input.Credential)
@@ -165,11 +240,11 @@ func (h *Handler) createHost(w http.ResponseWriter, r *http.Request) {
 	var item hosts.Host
 	var tagsJSON string
 	err = h.db.QueryRowContext(r.Context(), `
-		INSERT INTO hosts (user_id, name, hostname, port, username, auth_type, credential_ciphertext, notes, ssh_key_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-		RETURNING id::text, name, hostname, port, username, auth_type, COALESCE(ssh_key_id::text, ''), COALESCE(array_to_json(tags)::text, '[]'), notes, created_at::text
-	`, userID, input.Name, input.Hostname, input.Port, input.Username, input.AuthType, encrypted, strings.TrimSpace(input.Notes), keyID).
-		Scan(&item.ID, &item.Name, &item.Hostname, &item.Port, &item.Username, &item.AuthType, &item.KeyID, &tagsJSON, &item.Notes, &item.CreatedAt)
+		INSERT INTO hosts (user_id, name, hostname, port, username, auth_type, credential_ciphertext, notes, ssh_key_id, jump_host_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULLIF($10, '')::uuid)
+		RETURNING id::text, name, hostname, port, username, auth_type, COALESCE(ssh_key_id::text, ''), COALESCE(jump_host_id::text, ''), COALESCE(array_to_json(tags)::text, '[]'), notes, created_at::text
+	`, userID, input.Name, input.Hostname, input.Port, input.Username, input.AuthType, encrypted, strings.TrimSpace(input.Notes), keyID, input.JumpHostID).
+		Scan(&item.ID, &item.Name, &item.Hostname, &item.Port, &item.Username, &item.AuthType, &item.KeyID, &item.JumpHostID, &tagsJSON, &item.Notes, &item.CreatedAt)
 	if err != nil {
 		log.Printf("create host failed: %v", err)
 		writeError(w, http.StatusInternalServerError, "could not save host")
@@ -216,29 +291,16 @@ func (h *Handler) createTerminalSession(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	var host terminal.HostConfig
-	var encrypted []byte
-	err = h.db.QueryRowContext(r.Context(), `
-		SELECT h.hostname, h.port, h.username, h.auth_type, COALESCE(k.private_key_ciphertext, h.credential_ciphertext), h.trusted_host_key
-		FROM hosts h LEFT JOIN ssh_keys k ON k.id = h.ssh_key_id AND k.user_id = h.user_id
-		WHERE h.id = $1 AND h.user_id = $2
-	`, input.HostID, userID).Scan(&host.Hostname, &host.Port, &host.Username, &host.AuthType, &encrypted, &host.TrustedHostKey)
-	if errors.Is(err, sql.ErrNoRows) {
-		writeError(w, http.StatusNotFound, "host not found")
-		return
-	}
+	host, err := loadOwnedHostConfig(r.Context(), h.db, h.encryptionKey, userID, input.HostID)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "could not load SSH host")
-		return
-	}
-	if len(encrypted) > 0 {
-		host.Credential, err = secretbox.Decrypt(h.encryptionKey, string(encrypted))
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "stored SSH credential could not be decrypted")
-			return
+		var status int = http.StatusInternalServerError
+		if errors.Is(err, sql.ErrNoRows) {
+			status = http.StatusNotFound
 		}
-	} else if host.AuthType != "agent" {
-		writeError(w, http.StatusUnprocessableEntity, "SSH credentials are missing for this host")
+		if strings.Contains(err.Error(), "jump chain") {
+			status = http.StatusUnprocessableEntity
+		}
+		writeError(w, status, err.Error())
 		return
 	}
 
@@ -544,25 +606,16 @@ func (h *Handler) ownedSSHHost(w http.ResponseWriter, r *http.Request) (terminal
 		writeError(w, http.StatusInternalServerError, "local user is not initialized")
 		return terminal.HostConfig{}, false
 	}
-	var host terminal.HostConfig
-	var encrypted []byte
-	err = h.db.QueryRowContext(r.Context(), `SELECT h.hostname, h.port, h.username, h.auth_type, COALESCE(k.private_key_ciphertext, h.credential_ciphertext), h.trusted_host_key FROM hosts h LEFT JOIN ssh_keys k ON k.id = h.ssh_key_id AND k.user_id = h.user_id WHERE h.id = $1 AND h.user_id = $2`, r.PathValue("id"), userID).Scan(&host.Hostname, &host.Port, &host.Username, &host.AuthType, &encrypted, &host.TrustedHostKey)
-	if errors.Is(err, sql.ErrNoRows) {
-		writeError(w, http.StatusNotFound, "host not found")
-		return terminal.HostConfig{}, false
-	}
+	host, err := loadOwnedHostConfig(r.Context(), h.db, h.encryptionKey, userID, r.PathValue("id"))
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "could not load SSH host")
-		return terminal.HostConfig{}, false
-	}
-	if len(encrypted) > 0 {
-		host.Credential, err = secretbox.Decrypt(h.encryptionKey, string(encrypted))
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "stored SSH credential could not be decrypted")
-			return terminal.HostConfig{}, false
+		status := http.StatusInternalServerError
+		if errors.Is(err, sql.ErrNoRows) {
+			status = http.StatusNotFound
 		}
-	} else if host.AuthType != "agent" {
-		writeError(w, http.StatusUnprocessableEntity, "SSH credentials are missing for this host")
+		if strings.Contains(err.Error(), "jump chain") {
+			status = http.StatusUnprocessableEntity
+		}
+		writeError(w, status, err.Error())
 		return terminal.HostConfig{}, false
 	}
 	return host, true
@@ -929,20 +982,16 @@ type trustHostKeyInput struct {
 }
 
 func (h *Handler) probeHostKey(w http.ResponseWriter, r *http.Request) {
-	if _, ok := h.ownedSSHHost(w, r); !ok {
+	host, ok := h.ownedSSHHost(w, r)
+	if !ok {
 		return
 	}
-	var hostname, username string
-	var port int
-	if err := h.db.QueryRowContext(r.Context(), `SELECT hostname, port, username FROM hosts WHERE id = $1 AND user_id = (SELECT id FROM users WHERE email = $2)`, r.PathValue("id"), h.userEmail).Scan(&hostname, &port, &username); err != nil {
-		writeError(w, http.StatusNotFound, "host not found")
-		return
-	}
-	key, err := h.sessions.ProbeHostKey(r.Context(), hostname, port, username)
+	key, err := h.sessions.ProbeHostKeyVia(r.Context(), host)
 	if err != nil {
-		writeError(w, http.StatusBadGateway, "could not retrieve SSH host key; verify network access and server identity")
+		writeError(w, http.StatusBadGateway, "could not retrieve SSH host key; verify jump host trust and network access")
 		return
 	}
+
 	userID, _ := h.localUserID(r.Context())
 	_, _ = h.db.ExecContext(r.Context(), `INSERT INTO audit_events (user_id, action, resource_type, resource_id, metadata) VALUES ($1, 'ssh.host_key.probed', 'host', $2, jsonb_build_object('fingerprint', $3, 'algorithm', $4))`, userID, r.PathValue("id"), terminal.HostKeyFingerprint(key), key.Type())
 	writeJSON(w, http.StatusOK, map[string]string{"algorithm": key.Type(), "fingerprint": terminal.HostKeyFingerprint(key), "public_key": base64.StdEncoding.EncodeToString(key.Marshal()), "status": "untrusted"})

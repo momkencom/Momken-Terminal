@@ -23,3 +23,13 @@ func TestOtherAuthMethodsRejectVaultKeyID(t *testing.T) {
 		t.Fatal("agent auth must not accept vault key id")
 	}
 }
+
+func TestJumpHostIDIsTrimmed(t *testing.T) {
+	input := HostInput{Name: "target", Hostname: "10.0.0.8", Port: 22, Username: "operator", AuthType: "agent", JumpHostID: "  bastion-id  "}
+	if err := input.Validate(); err != nil {
+		t.Fatalf("valid host rejected: %v", err)
+	}
+	if input.JumpHostID != "bastion-id" {
+		t.Fatalf("jump host id was not normalized: %q", input.JumpHostID)
+	}
+}

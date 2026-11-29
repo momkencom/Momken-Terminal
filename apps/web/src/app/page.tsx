@@ -43,6 +43,7 @@ type Host = {
   username: string;
   auth_type: "password" | "private_key" | "agent" | "vault_key";
   key_id?: string;
+  jump_host_id?: string;
   notes: string;
   created_at: string;
   trusted_host_key_fingerprint?: string;
@@ -75,6 +76,7 @@ const copy = {
     hostName: "Host name", hostname: "Hostname or IP", port: "SSH port", username: "SSH username",
     authMethod: "Authentication method", password: "Password", privateKey: "Private key", agent: "SSH agent", vaultKey: "Saved SSH key", selectKey: "Select a saved key", noKeys: "No saved keys — create one in SSH Keys first",
     credential: "Credential", notes: "Notes", optional: "Optional", cancel: "Cancel", save: "Save host",
+    jumpHost: "Connect through jump host", directConnection: "Direct connection", jumpHostHint: "Optional bastion host. The jump chain is limited to three hosts.",
     saving: "Saving…", required: "This field is required", saveError: "Could not save host",
     statusSaved: "Saved", noSearch: "No hosts match your search.", pro: "Infrastructure workspace",
     help: "Help & documentation", online: "API connected", offline: "API unavailable", local: "Local development",
@@ -101,6 +103,7 @@ const copy = {
     hostName: "اسم الخادم", hostname: "اسم المضيف أو IP", port: "منفذ SSH", username: "اسم مستخدم SSH",
     authMethod: "طريقة المصادقة", password: "كلمة المرور", privateKey: "مفتاح خاص", agent: "وكيل SSH", vaultKey: "مفتاح محفوظ", selectKey: "اختر مفتاحاً محفوظاً", noKeys: "لا توجد مفاتيح محفوظة — أنشئ مفتاحاً من قسم مفاتيح SSH أولاً",
     credential: "بيانات الاعتماد", notes: "ملاحظات", optional: "اختياري", cancel: "إلغاء", save: "حفظ الخادم",
+    jumpHost: "الاتصال عبر خادم وسيط", directConnection: "اتصال مباشر", jumpHostHint: "اختياري: خادم وسيط Bastion. الحد الأقصى لسلسلة القفز ثلاث خوادم.",
     saving: "جارٍ الحفظ…", required: "هذا الحقل مطلوب", saveError: "تعذر حفظ الخادم",
     statusSaved: "محفوظ", noSearch: "لا توجد خوادم تطابق البحث.", pro: "مساحة البنية التحتية",
     help: "المساعدة والتوثيق", online: "واجهة API متصلة", offline: "واجهة API غير متاحة", local: "بيئة تطوير محلية",
@@ -128,6 +131,7 @@ export default function Home() {
   const [hosts, setHosts] = useState<Host[]>([]);
   const [sshKeys, setSSHKeys] = useState<SSHKeyOption[]>([]);
   const [selectedKeyID, setSelectedKeyID] = useState("");
+  const [selectedJumpHostID, setSelectedJumpHostID] = useState("");
   const [loadingHosts, setLoadingHosts] = useState(true);
   const [query, setQuery] = useState("");
   const [showAddHost, setShowAddHost] = useState(false);
@@ -183,6 +187,7 @@ export default function Home() {
       username: String(form.get("username") ?? ""),
       auth_type: authType,
       key_id: authType === "vault_key" ? selectedKeyID : "",
+      jump_host_id: selectedJumpHostID,
       credential: authType === "agent" || authType === "vault_key" ? "" : String(form.get("credential") ?? ""),
       notes: String(form.get("notes") ?? ""),
     };
@@ -197,6 +202,7 @@ export default function Home() {
       setHosts((current) => [...current, result as Host]);
       setShowAddHost(false);
       setSelectedKeyID("");
+      setSelectedJumpHostID("");
       setAuthType("password");
       toast.success(t.hostSaved, { description: t.encryptedNotice });
     } catch (error) {
@@ -427,6 +433,17 @@ export default function Home() {
                 <Field><FieldLabel htmlFor="host-port">{t.port}</FieldLabel><Input id="host-port" name="port" type="number" min="1" max="65535" defaultValue="22" required /></Field>
                 <Field><FieldLabel htmlFor="host-username">{t.username}</FieldLabel><Input id="host-username" name="username" required maxLength={80} placeholder="ubuntu" /></Field>
               </div>
+              <Field>
+                <FieldLabel>{t.jumpHost}</FieldLabel>
+                <Select value={selectedJumpHostID || "direct"} onValueChange={(value) => setSelectedJumpHostID(value === "direct" ? "" : value ?? "")}>
+                  <SelectTrigger><SelectValue placeholder={t.directConnection} /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="direct">{t.directConnection}</SelectItem>
+                    {hosts.map((host) => <SelectItem key={host.id} value={host.id}>{host.name} · {host.hostname}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+                <FieldDescription>{t.jumpHostHint}</FieldDescription>
+              </Field>
               <Field>
                 <FieldLabel>{t.authMethod}</FieldLabel>
                 <Select value={authType} onValueChange={(value) => setAuthType(value as Host["auth_type"])}>
