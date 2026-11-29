@@ -39,6 +39,8 @@ func NewWithDB(db *sql.DB, encryptionKey []byte, userEmail string) http.Handler 
 		mux.HandleFunc("GET /api/v1/hosts/{id}/files", h.listRemoteFiles)
 		mux.HandleFunc("POST /api/v1/hosts/{id}/files/upload", h.uploadRemoteFile)
 		mux.HandleFunc("GET /api/v1/hosts/{id}/files/download", h.downloadRemoteFile)
+		mux.HandleFunc("GET /api/v1/hosts/{id}/files/edit", h.readRemoteTextFile)
+		mux.HandleFunc("PUT /api/v1/hosts/{id}/files/edit", h.saveRemoteTextFile)
 		mux.HandleFunc("POST /api/v1/hosts/{id}/files/mkdir", h.makeRemoteDirectory)
 		mux.HandleFunc("POST /api/v1/hosts/{id}/files/rename", h.renameRemoteFile)
 		mux.HandleFunc("DELETE /api/v1/hosts/{id}/files", h.deleteRemoteFile)
@@ -539,6 +541,51 @@ func (h *Handler) uploadRemoteFile(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusCreated)
 }
+
+type saveTextFileInput struct {
+	Path    string `json:"path"`
+	Version string `json:"version"`
+	Content string `json:"content"`
+}
+
+func (h *Handler) readRemoteTextFile(w http.ResponseWriter, r *http.Request) {
+	host, ok := h.ownedSSHHost(w, r)
+	if !ok {
+		return
+	}
+	data, version, err := h.sessions.ReadTextFile(r.Context(), host, r.URL.Query().Get("path"))
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"content": string(data), "version": version, "max_bytes": terminal.MaxEditableFile})
+}
+
+func (h *Handler) saveRemoteTextFile(w http.ResponseWriter, r *http.Request) {
+	var input saveTextFileInput
+	if err := decodeEditorJSON(w, r, &input); err != nil {
+		return
+	}
+	if len(input.Content) > terminal.MaxEditableFile {
+		writeError(w, http.StatusRequestEntityTooLarge, "text file exceeds the 2 MiB editor limit")
+		return
+	}
+	host, ok := h.ownedSSHHost(w, r)
+	if !ok {
+		return
+	}
+	version, backup, err := h.sessions.SaveTextFile(r.Context(), host, input.Path, input.Version, []byte(input.Content))
+	if err != nil {
+		status := http.StatusBadGateway
+		if strings.Contains(err.Error(), "changed on the server") {
+			status = http.StatusConflict
+		}
+		writeError(w, status, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"version": version, "backup": backup})
+}
+
 func (h *Handler) downloadRemoteFile(w http.ResponseWriter, r *http.Request) {
 	host, ok := h.ownedSSHHost(w, r)
 	if !ok {
@@ -555,6 +602,21 @@ func (h *Handler) downloadRemoteFile(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
 }
+func decodeEditorJSON(w http.ResponseWriter, r *http.Request, dst any) error {
+	r.Body = http.MaxBytesReader(w, r.Body, (4 << 20))
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(dst); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid editor payload or request too large")
+		return err
+	}
+	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		writeError(w, http.StatusBadRequest, "request must contain one JSON object")
+		return errors.New("extra JSON payload")
+	}
+	return nil
+}
+
 func decodeRemoteJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 	decoder := json.NewDecoder(r.Body)
