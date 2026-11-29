@@ -13,6 +13,7 @@ import { TerminalWorkspace } from "@/components/terminal-workspace";
 import { FileBrowser } from "@/components/file-browser";
 import { SSHKeyManager } from "@/components/ssh-key-manager";
 import { HostKeyManager } from "@/components/host-key-manager";
+import { MCPTokenManager } from "@/components/mcp-token-manager";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -457,6 +458,8 @@ export default function Home() {
               <FileBrowser hosts={hosts} locale={locale} />
             ) : section === "keys" ? (
               <SSHKeyManager locale={locale} />
+            ) : section === "agents" ? (
+              <MCPTokenManager locale={locale} />
             ) : (
               <Card className="flex min-h-[360px] flex-col items-center justify-center text-center">
                 <CardContent className="flex max-w-md flex-col items-center gap-3 pt-10">

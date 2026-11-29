@@ -106,3 +106,43 @@ Saved hosts can optionally select another saved host as their **Connect through 
 The Hosts screen can import a pasted `~/.ssh/config` and export saved hosts as an OpenSSH config file. The parser supports `Host` (one literal alias per block), `HostName`, `Port`, `User`, `IdentityFile`, and `ProxyJump`, including comma-separated alias chains up to three hops. `Host *` defaults are supported. Wildcard/negated Host patterns, `Match`, `Include`, `ProxyCommand`, arbitrary ProxyJump endpoints and shell-command execution are deliberately rejected or not imported. The config parser is bounded to 64 KiB and 100 hosts.
 
 Import creates saved hosts using the server-side SSH agent authentication method. An `IdentityFile` path is retained as a note/reference and exported again, but the referenced private key file is never uploaded or copied to the server. Configure a usable SSH agent on the API host before connecting imported hosts, or edit/create the hosts with another supported authentication method. ProxyJump aliases are resolved in dependency order and stored as the existing owned-host jump chain. Existing host aliases are reused rather than duplicated. Export emits the full parent chain in OpenSSH `ProxyJump` order; credentials and private key material are never included.
+
+## MCP Server — AI agents for your devices
+
+Momken Terminal exposes a remote Model Context Protocol server at `/mcp` using the official Go MCP SDK and Streamable HTTP transport. The endpoint is proxied by Next.js at `/mcp`. In the current local development setup it is `http://127.0.0.1:3000/mcp` (or your SSH-forwarded local URL). For a remote AI agent, publish the Next.js app behind your own HTTPS domain and use `https://YOUR-DOMAIN/mcp`; do not expose the API port 8081 directly.
+
+### Available tools
+
+| Tool | Scope | Behavior |
+|---|---|---|
+| `list_devices` | `read` | Lists only the current token owner's saved SSH hosts; never returns credentials |
+| `device_diagnostics` | `read` | DNS/TCP/SSH/host-key/auth diagnostics |
+| `list_files` | `read` | Lists a remote directory over verified SFTP |
+| `read_file` | `read` | Reads UTF-8 text up to 2 MiB and returns SHA-256 |
+| `write_file` | `write` | Writes text with SHA-256 optimistic concurrency and timestamped backup |
+| `run_command` | `exec` | Runs a remote command over verified SSH; max 16 KiB command, 60 seconds and 64 KiB output |
+
+### Connect an MCP client
+
+Use the Streamable HTTP URL and a generated bearer token:
+
+```json
+{
+  "mcpServers": {
+    "momken-terminal": {
+      "url": "https://YOUR-MOMKEN-TERMINAL-DOMAIN/mcp",
+      "headers": {
+        "Authorization": "Bearer mcp_REPLACE_WITH_TOKEN"
+      }
+    }
+  }
+}
+```
+
+Set `MCP_PUBLIC_ORIGIN` to the exact public origin of the web app (for local development, `http://127.0.0.1:3000`). Requests with an `Origin` header must match this value; cross-site requests are rejected. The MCP token is generated from the **AI agents & MCP** section. Token administration requires `MCP_ADMIN_KEY` from the server environment; it is not the same as the agent token. Set it to at least 32 random bytes (for example `openssl rand -hex 32`). The UI sends it only in the `X-Momken-Admin-Key` header and does not persist it. Agent tokens are random 256-bit secrets; only SHA-256 hashes are stored, the raw value is shown once, and tokens can be revoked independently.
+
+Scopes are hierarchical: `read` is the default; `write` includes `read`; `exec` includes both `write` and `read`. Grant `exec` only to agents trusted to run commands on the selected devices. Every tool call creates an `audit_events` record. Command text and credentials are not stored in audit metadata; command calls record only a SHA-256 digest, exit code, output byte count and duration.
+
+MCP requests require a bearer token. Cross-origin browser requests are blocked. The server uses the official MCP SDK's stateless Streamable HTTP transport and supports the current protocol plus compatible older clients. SSH host-key verification and the existing owned-host/jump-chain checks are reused for every operation. There is no arbitrary host discovery, local server shell, credential retrieval, or host-key bypass exposed as an MCP tool.
+
+The API module now requires Go 1.25 or newer for the official MCP SDK. The Go toolchain directive in `go.mod` allows Go's automatic toolchain download when enabled.

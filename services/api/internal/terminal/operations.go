@@ -35,7 +35,7 @@ func JoinRemotePath(parent, name string) (string, error) {
 	return path.Join(clean, name), nil
 }
 
-func (m *Manager) openSFTP(ctx context.Context, host HostConfig) (*sftp.Client, func(), error) {
+func (m *Manager) openSSH(ctx context.Context, host HostConfig) (*ssh.Client, func(), error) {
 	if host.Hostname == "" || host.Username == "" || host.Port < 1 || host.Port > 65535 {
 		return nil, nil, errors.New("invalid SSH host configuration")
 	}
@@ -44,19 +44,19 @@ func (m *Manager) openSFTP(ctx context.Context, host HostConfig) (*sftp.Client, 
 	}
 	jumpClients := make([]*ssh.Client, 0, len(host.JumpHosts))
 	agentConns := make([]net.Conn, 0, len(host.JumpHosts)+1)
-	cleanupChain := func() {
+	cleanup := func() {
 		for i := len(jumpClients) - 1; i >= 0; i-- {
 			_ = jumpClients[i].Close()
 		}
-		for _, c := range agentConns {
-			_ = c.Close()
+		for _, conn := range agentConns {
+			_ = conn.Close()
 		}
 	}
 	var via *ssh.Client
 	for _, jump := range host.JumpHosts {
 		client, agentConn, err := m.dialSSH(ctx, jump, via)
 		if err != nil {
-			cleanupChain()
+			cleanup()
 			return nil, nil, fmt.Errorf("SSH jump host %q connection failed: %w", jump.ID, err)
 		}
 		jumpClients = append(jumpClients, client)
@@ -67,20 +67,26 @@ func (m *Manager) openSFTP(ctx context.Context, host HostConfig) (*sftp.Client, 
 	}
 	client, agentConn, err := m.dialSSH(ctx, host, via)
 	if err != nil {
-		cleanupChain()
+		cleanup()
 		return nil, nil, err
 	}
 	if agentConn != nil {
 		agentConns = append(agentConns, agentConn)
 	}
+	return client, func() { _ = client.Close(); cleanup() }, nil
+}
+
+func (m *Manager) openSFTP(ctx context.Context, host HostConfig) (*sftp.Client, func(), error) {
+	client, cleanup, err := m.openSSH(ctx, host)
+	if err != nil {
+		return nil, nil, err
+	}
 	sftpClient, err := sftp.NewClient(client)
 	if err != nil {
-		_ = client.Close()
-		cleanupChain()
+		cleanup()
 		return nil, nil, fmt.Errorf("could not open SFTP subsystem: %w", err)
 	}
-	cleanup := func() { _ = sftpClient.Close(); _ = client.Close(); cleanupChain() }
-	return sftpClient, cleanup, nil
+	return sftpClient, func() { _ = sftpClient.Close(); cleanup() }, nil
 }
 
 func (m *Manager) MakeDirectory(ctx context.Context, host HostConfig, remotePath string) error {

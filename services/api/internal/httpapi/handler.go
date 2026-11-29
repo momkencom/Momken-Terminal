@@ -25,16 +25,18 @@ import (
 )
 
 type Handler struct {
-	db            *sql.DB
-	encryptionKey []byte
-	userEmail     string
-	sessions      *terminal.Manager
+	db              *sql.DB
+	encryptionKey   []byte
+	userEmail       string
+	mcpAdminKey     string
+	mcpPublicOrigin string
+	sessions        *terminal.Manager
 }
 
 func New() http.Handler { return NewWithDB(nil, nil, "") }
 
 func NewWithDB(db *sql.DB, encryptionKey []byte, userEmail string) http.Handler {
-	h := &Handler{db: db, encryptionKey: encryptionKey, userEmail: userEmail, sessions: terminal.NewManager(os.Getenv("SSH_KNOWN_HOSTS"))}
+	h := &Handler{db: db, encryptionKey: encryptionKey, userEmail: userEmail, mcpAdminKey: os.Getenv("MCP_ADMIN_KEY"), mcpPublicOrigin: strings.TrimRight(os.Getenv("MCP_PUBLIC_ORIGIN"), "/"), sessions: terminal.NewManager(os.Getenv("SSH_KNOWN_HOSTS"))}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", h.health)
 	mux.HandleFunc("GET /api/v1", h.info)
@@ -42,6 +44,10 @@ func NewWithDB(db *sql.DB, encryptionKey []byte, userEmail string) http.Handler 
 	if db != nil {
 		mux.HandleFunc("GET /api/v1/hosts", h.listHosts)
 		mux.HandleFunc("GET /api/v1/ssh-config/export", h.exportSSHConfig)
+		mux.HandleFunc("GET /api/v1/mcp/tokens", h.listMCPTokens)
+		mux.HandleFunc("POST /api/v1/mcp/tokens", h.createMCPToken)
+		mux.HandleFunc("DELETE /api/v1/mcp/tokens/{id}", h.revokeMCPToken)
+		mux.Handle("/mcp", h.mcpEndpoint())
 		mux.HandleFunc("GET /api/v1/keys", h.listSSHKeys)
 		mux.HandleFunc("POST /api/v1/keys", h.createSSHKey)
 		mux.HandleFunc("DELETE /api/v1/keys/{id}", h.deleteSSHKey)
