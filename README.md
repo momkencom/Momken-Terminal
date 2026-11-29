@@ -25,7 +25,7 @@ A self-hostable, web-first infrastructure workspace inspired by modern SSH clien
 
 1. Copy `.env.example` to `.env` and set a random PostgreSQL password plus a 32-byte encryption key (`openssl rand -hex 32`). Keep `.env` private; it is git-ignored.
 2. Start PostgreSQL 17 on `127.0.0.1:5433` (the development server uses an isolated `momken-terminal-postgres` container and `momken-terminal-pgdata` volume).
-3. Apply migrations in order: `services/api/migrations/001_initial.sql`, then `services/api/migrations/002_ssh_keys.sql`, then `services/api/migrations/003_host_vault_keys.sql`, then `services/api/migrations/004_host_key_pins.sql`.
+3. Apply migrations in order: `services/api/migrations/001_initial.sql`, then `services/api/migrations/002_ssh_keys.sql`, then `services/api/migrations/003_host_vault_keys.sql`, then `services/api/migrations/004_host_key_pins.sql`, then `services/api/migrations/005_host_key_history.sql`.
 4. Start the API: `cd services/api && go run ./cmd/api`.
 5. Start the web app: `cd apps/web && npm install && npm run dev`.
 
@@ -77,3 +77,8 @@ The SSH Keys workspace can explicitly install a selected public key on a selecte
 ### SSH host identity
 
 Saved hosts can be probed for their SSH public host key without authenticating. The returned SHA256 fingerprint must be compared with a value supplied by the server administrator through an independent channel before explicitly trusting it in the Hosts screen. The API stores the exact public key per host and verifies it on terminal and SFTP connections; a changed or missing pin fails closed. Removing trust blocks SSH/SFTP until a new key is independently verified and trusted. Probing alone never trusts a key.
+
+
+### SSH diagnostics and security history
+
+The Hosts screen can run bounded DNS, TCP, SSH host-key and authentication diagnostics. Authentication is attempted only after the exact pinned host key matches; untrusted or changed keys stop the check before credentials are sent. Results include per-stage status and elapsed time, without returning credentials. Host-key trust, rotation, removal, fingerprint probes and diagnostics are recorded in the security event history and the existing audit log.

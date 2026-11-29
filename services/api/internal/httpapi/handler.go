@@ -14,6 +14,7 @@ import (
 	"os"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/hosts"
 	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/keyvault"
@@ -46,6 +47,8 @@ func NewWithDB(db *sql.DB, encryptionKey []byte, userEmail string) http.Handler 
 		mux.HandleFunc("POST /api/v1/hosts/{id}/host-key/probe", h.probeHostKey)
 		mux.HandleFunc("PUT /api/v1/hosts/{id}/host-key/trust", h.trustHostKey)
 		mux.HandleFunc("DELETE /api/v1/hosts/{id}/host-key", h.untrustHostKey)
+		mux.HandleFunc("GET /api/v1/hosts/{id}/diagnostics", h.diagnoseHost)
+		mux.HandleFunc("GET /api/v1/hosts/{id}/security-events", h.hostSecurityEvents)
 		mux.HandleFunc("GET /api/v1/hosts/{id}/files", h.listRemoteFiles)
 		mux.HandleFunc("POST /api/v1/hosts/{id}/files/upload", h.uploadRemoteFile)
 		mux.HandleFunc("GET /api/v1/hosts/{id}/files/download", h.downloadRemoteFile)
@@ -212,10 +215,10 @@ func (h *Handler) createTerminalSession(w http.ResponseWriter, r *http.Request) 
 	var host terminal.HostConfig
 	var encrypted []byte
 	err = h.db.QueryRowContext(r.Context(), `
-		SELECT h.hostname, h.port, h.username, h.auth_type, COALESCE(k.private_key_ciphertext, h.credential_ciphertext)
+		SELECT h.hostname, h.port, h.username, h.auth_type, COALESCE(k.private_key_ciphertext, h.credential_ciphertext), h.trusted_host_key
 		FROM hosts h LEFT JOIN ssh_keys k ON k.id = h.ssh_key_id AND k.user_id = h.user_id
 		WHERE h.id = $1 AND h.user_id = $2
-	`, input.HostID, userID).Scan(&host.Hostname, &host.Port, &host.Username, &host.AuthType, &encrypted)
+	`, input.HostID, userID).Scan(&host.Hostname, &host.Port, &host.Username, &host.AuthType, &encrypted, &host.TrustedHostKey)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "host not found")
 		return
@@ -840,6 +843,8 @@ func (h *Handler) probeHostKey(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadGateway, "could not retrieve SSH host key; verify network access and server identity")
 		return
 	}
+	userID, _ := h.localUserID(r.Context())
+	_, _ = h.db.ExecContext(r.Context(), `INSERT INTO audit_events (user_id, action, resource_type, resource_id, metadata) VALUES ($1, 'ssh.host_key.probed', 'host', $2, jsonb_build_object('fingerprint', $3, 'algorithm', $4))`, userID, r.PathValue("id"), terminal.HostKeyFingerprint(key), key.Type())
 	writeJSON(w, http.StatusOK, map[string]string{"algorithm": key.Type(), "fingerprint": terminal.HostKeyFingerprint(key), "public_key": base64.StdEncoding.EncodeToString(key.Marshal()), "status": "untrusted"})
 }
 
@@ -871,17 +876,42 @@ func (h *Handler) trustHostKey(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "local user is not initialized")
 		return
 	}
-	result, err := h.db.ExecContext(r.Context(), `UPDATE hosts SET trusted_host_key = $1, trusted_host_key_fingerprint = $2, host_key_trusted_at = now() WHERE id = $3 AND user_id = $4`, key.Marshal(), input.Fingerprint, r.PathValue("id"), userID)
+	tx, err := h.db.BeginTx(r.Context(), nil)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "could not trust SSH host key")
+		writeError(w, http.StatusInternalServerError, "could not begin host key update")
 		return
 	}
-	count, _ := result.RowsAffected()
-	if count == 0 {
+	defer tx.Rollback()
+	var previous sql.NullString
+	err = tx.QueryRowContext(r.Context(), `SELECT trusted_host_key_fingerprint FROM hosts WHERE id = $1 AND user_id = $2 FOR UPDATE`, r.PathValue("id"), userID).Scan(&previous)
+	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "host not found")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"fingerprint": input.Fingerprint, "status": "trusted"})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not load current host key")
+		return
+	}
+	action := "trusted"
+	if previous.Valid && previous.String != input.Fingerprint {
+		action = "rotated"
+	}
+	_, err = tx.ExecContext(r.Context(), `UPDATE hosts SET trusted_host_key = $1, trusted_host_key_fingerprint = $2, host_key_trusted_at = now() WHERE id = $3 AND user_id = $4`, key.Marshal(), input.Fingerprint, r.PathValue("id"), userID)
+	if err == nil {
+		_, err = tx.ExecContext(r.Context(), `INSERT INTO host_key_history (user_id, host_id, action, previous_fingerprint, current_fingerprint) VALUES ($1, $2, $3, $4, $5)`, userID, r.PathValue("id"), action, nullableString(previous), input.Fingerprint)
+	}
+	if err == nil {
+		_, err = tx.ExecContext(r.Context(), `INSERT INTO audit_events (user_id, action, resource_type, resource_id, metadata) VALUES ($1, $2, 'host', $3, jsonb_build_object('previous_fingerprint', $4, 'current_fingerprint', $5))`, userID, "ssh.host_key."+action, r.PathValue("id"), nullableString(previous), input.Fingerprint)
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not record host key trust change")
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		writeError(w, http.StatusInternalServerError, "could not commit host key trust change")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"fingerprint": input.Fingerprint, "status": "trusted", "action": action})
 }
 
 func (h *Handler) untrustHostKey(w http.ResponseWriter, r *http.Request) {
@@ -890,15 +920,106 @@ func (h *Handler) untrustHostKey(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "local user is not initialized")
 		return
 	}
-	result, err := h.db.ExecContext(r.Context(), `UPDATE hosts SET trusted_host_key = NULL, trusted_host_key_fingerprint = NULL, host_key_trusted_at = NULL WHERE id = $1 AND user_id = $2`, r.PathValue("id"), userID)
+	tx, err := h.db.BeginTx(r.Context(), nil)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "could not remove host key trust")
+		writeError(w, http.StatusInternalServerError, "could not begin host key update")
 		return
 	}
-	count, _ := result.RowsAffected()
-	if count == 0 {
+	defer tx.Rollback()
+	var previous sql.NullString
+	err = tx.QueryRowContext(r.Context(), `SELECT trusted_host_key_fingerprint FROM hosts WHERE id = $1 AND user_id = $2 FOR UPDATE`, r.PathValue("id"), userID).Scan(&previous)
+	if errors.Is(err, sql.ErrNoRows) {
 		writeError(w, http.StatusNotFound, "host not found")
 		return
 	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not load current host key")
+		return
+	}
+	_, err = tx.ExecContext(r.Context(), `UPDATE hosts SET trusted_host_key = NULL, trusted_host_key_fingerprint = NULL, host_key_trusted_at = NULL WHERE id = $1 AND user_id = $2`, r.PathValue("id"), userID)
+	if err == nil && previous.Valid {
+		_, err = tx.ExecContext(r.Context(), `INSERT INTO host_key_history (user_id, host_id, action, previous_fingerprint) VALUES ($1, $2, 'untrusted', $3)`, userID, r.PathValue("id"), previous.String)
+	}
+	if err == nil {
+		_, err = tx.ExecContext(r.Context(), `INSERT INTO audit_events (user_id, action, resource_type, resource_id, metadata) VALUES ($1, 'ssh.host_key.untrusted', 'host', $2, jsonb_build_object('previous_fingerprint', $3))`, userID, r.PathValue("id"), nullableString(previous))
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not record host key trust removal")
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		writeError(w, http.StatusInternalServerError, "could not commit host key trust removal")
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func nullableString(value sql.NullString) any {
+	if value.Valid {
+		return value.String
+	}
+	return nil
+}
+
+func (h *Handler) diagnoseHost(w http.ResponseWriter, r *http.Request) {
+	host, ok := h.ownedSSHHost(w, r)
+	if !ok {
+		return
+	}
+	result := h.sessions.Diagnose(r.Context(), host)
+	userID, err := h.localUserID(r.Context())
+	if err == nil {
+		metadata, _ := json.Marshal(result)
+		_, _ = h.db.ExecContext(r.Context(), `INSERT INTO audit_events (user_id, action, resource_type, resource_id, metadata) VALUES ($1, 'ssh.connection.diagnosed', 'host', $2, $3::jsonb)`, userID, r.PathValue("id"), string(metadata))
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (h *Handler) hostSecurityEvents(w http.ResponseWriter, r *http.Request) {
+	userID, err := h.localUserID(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "local user is not initialized")
+		return
+	}
+	var exists bool
+	if err := h.db.QueryRowContext(r.Context(), `SELECT EXISTS (SELECT 1 FROM hosts WHERE id = $1 AND user_id = $2)`, r.PathValue("id"), userID).Scan(&exists); err != nil {
+		writeError(w, http.StatusInternalServerError, "could not verify host ownership")
+		return
+	}
+	if !exists {
+		writeError(w, http.StatusNotFound, "host not found")
+		return
+	}
+	rows, err := h.db.QueryContext(r.Context(), `
+		SELECT id, action, previous_fingerprint, current_fingerprint, created_at FROM (
+			SELECT id, action, previous_fingerprint, current_fingerprint, created_at FROM host_key_history WHERE user_id = $1 AND host_id = $2
+			UNION ALL
+			SELECT id, action, metadata->>'previous_fingerprint', COALESCE(metadata->>'current_fingerprint', metadata->>'fingerprint'), created_at FROM audit_events WHERE user_id = $1 AND resource_type = 'host' AND resource_id = $2::text AND action IN ('ssh.host_key.probed', 'ssh.connection.diagnosed')
+		) events ORDER BY created_at DESC LIMIT 50`, userID, r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not load security history")
+		return
+	}
+	defer rows.Close()
+	type event struct {
+		ID                  int64     `json:"id"`
+		Action              string    `json:"action"`
+		PreviousFingerprint *string   `json:"previous_fingerprint"`
+		CurrentFingerprint  *string   `json:"current_fingerprint"`
+		CreatedAt           time.Time `json:"created_at"`
+	}
+	items := make([]event, 0)
+	for rows.Next() {
+		var item event
+		if err := rows.Scan(&item.ID, &item.Action, &item.PreviousFingerprint, &item.CurrentFingerprint, &item.CreatedAt); err != nil {
+			writeError(w, http.StatusInternalServerError, "could not read security history")
+			return
+		}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		writeError(w, http.StatusInternalServerError, "could not read security history")
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
 }
