@@ -63,6 +63,9 @@ func NewWithDB(db *sql.DB, encryptionKey []byte, userEmail string) http.Handler 
 		mux.HandleFunc("POST /api/v1/terminal/sessions/{id}/input", h.terminalInput)
 		mux.HandleFunc("POST /api/v1/terminal/sessions/{id}/resize", h.terminalResize)
 		mux.HandleFunc("DELETE /api/v1/terminal/sessions/{id}", h.closeTerminalSession)
+		mux.HandleFunc("GET /api/v1/terminal/sessions/{id}/tunnels", h.listSessionTunnels)
+		mux.HandleFunc("POST /api/v1/terminal/sessions/{id}/tunnels", h.createSessionTunnel)
+		mux.HandleFunc("DELETE /api/v1/terminal/sessions/{id}/tunnels/{tunnelID}", h.closeSessionTunnel)
 	}
 	return securityHeaders(mux)
 }
@@ -304,6 +307,63 @@ func (h *Handler) listTerminalSessions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"sessions": items})
+}
+
+func (h *Handler) listSessionTunnels(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !h.ownsTerminalSession(w, r, id) {
+		return
+	}
+	active, ok := h.sessions.Get(id)
+	if !ok {
+		writeError(w, http.StatusGone, "terminal session is no longer active")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tunnels": active.ListTunnels()})
+}
+
+func (h *Handler) createSessionTunnel(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !h.ownsTerminalSession(w, r, id) {
+		return
+	}
+	active, ok := h.sessions.Get(id)
+	if !ok {
+		writeError(w, http.StatusGone, "terminal session is no longer active")
+		return
+	}
+	var cfg terminal.TunnelConfig
+	if err := decodeRemoteJSON(w, r, &cfg); err != nil {
+		return
+	}
+	info, err := active.AddTunnel(cfg)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	userID, _ := h.localUserID(r.Context())
+	_, _ = h.db.ExecContext(r.Context(), `INSERT INTO audit_events (user_id, action, resource_type, resource_id, metadata) VALUES ($1,'ssh.tunnel.created','terminal_session',$2,jsonb_build_object('tunnel_id',$3,'type',$4,'listen_address',$5,'public_bind_approved',$6))`, userID, id, info.ID, info.Type, info.Address, info.AllowPublicBind)
+	writeJSON(w, http.StatusCreated, info)
+}
+
+func (h *Handler) closeSessionTunnel(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if !h.ownsTerminalSession(w, r, id) {
+		return
+	}
+	active, ok := h.sessions.Get(id)
+	if !ok {
+		writeError(w, http.StatusGone, "terminal session is no longer active")
+		return
+	}
+	tunnelID := r.PathValue("tunnelID")
+	if !active.CloseTunnel(tunnelID) {
+		writeError(w, http.StatusNotFound, "tunnel not found")
+		return
+	}
+	userID, _ := h.localUserID(r.Context())
+	_, _ = h.db.ExecContext(r.Context(), `INSERT INTO audit_events (user_id, action, resource_type, resource_id, metadata) VALUES ($1,'ssh.tunnel.closed','terminal_session',$2,jsonb_build_object('tunnel_id',$3))`, userID, id, tunnelID)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) terminalStream(w http.ResponseWriter, r *http.Request) {

@@ -8,7 +8,7 @@ A self-hostable, web-first infrastructure workspace inspired by modern SSH clien
 - Host folders, tags, snippets, per-host command history and jump hosts
 - SFTP browser/editor and dual-pane transfers
 - SSH key vault and key-agent boundary (private keys never reach browser JavaScript)
-- Local and remote port forwarding
+- Local/remote TCP forwarding and dynamic SOCKS5 proxy tunnels
 - PostgreSQL-first database workspace, with adapters for additional engines
 - Fleet watch grid, server metrics, alerts and session recording/replay
 - Scoped agent access through MCP, command policies and audit trail
@@ -90,3 +90,9 @@ The terminal workspace stores its tab layout in the browser's local storage (`mo
 ### SSH session history
 
 The terminal workspace includes a collapsible session history panel backed by `GET /api/v1/terminal/sessions`. It displays the latest 30 sessions for the local user, including host, state, start time, and a short session identifier. Reopening a history item creates a new tab preselected to that host and starts a fresh SSH session only after the user connects. Historical session output and command input are not recorded or exposed by this panel.
+
+### SSH port forwarding and SOCKS5 tunnels
+
+The active terminal session now supports up to 16 process-local TCP tunnels: **Local** forwarding listens on the API server's loopback interface and dials the destination from the SSH server; **Remote** forwarding asks the SSH server to listen (loopback by default) and dials the destination from the API server; **Dynamic** creates a loopback SOCKS5 proxy on the API server and resolves/dials requested destinations through the SSH server. SOCKS5 currently supports unauthenticated CONNECT only (IPv4, IPv6 and domain names); UDP ASSOCIATE and SOCKS authentication are not enabled.
+
+Local and SOCKS listeners are restricted to loopback. Remote listeners are also loopback-only by default; binding a remote listener to a non-loopback address requires an explicit UI approval and may additionally be prohibited by the SSH server's `GatewayPorts` policy. Treat public remote binds as sensitive exposure. Every tunnel uses the existing authenticated SSH session and its already-verified host key; tunnels are closed when stopped or when that SSH session ends. Tunnel state is in memory and does not survive an API process restart. The displayed local/SOCKS listener belongs to the API server, not the user's phone/browser; reaching it from another machine requires a separate secure network path (for example, an SSH port forward to the API host). Tunnel creation and closure are written to the audit log without storing credentials or traffic contents.

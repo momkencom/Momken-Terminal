@@ -45,6 +45,8 @@ type Session struct {
 	done      chan struct{}
 	closeOnce sync.Once
 	writeMu   sync.Mutex
+	tunnelMu  sync.Mutex
+	tunnels   map[string]*activeTunnel
 }
 
 func NewManager(knownHostsPath string) *Manager {
@@ -326,6 +328,12 @@ func (s *Session) Close() { s.finish() }
 
 func (s *Session) finish() {
 	s.closeOnce.Do(func() {
+		s.tunnelMu.Lock()
+		for _, tunnel := range s.tunnels {
+			tunnel.close()
+		}
+		s.tunnels = make(map[string]*activeTunnel)
+		s.tunnelMu.Unlock()
 		close(s.done)
 		_ = s.stdin.Close()
 		_ = s.session.Close()

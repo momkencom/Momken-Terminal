@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { addTerminalTab, closeTerminalTab, type TerminalTab } from "@/lib/terminal-tabs";
 import { parseTerminalWorkspace, serializeTerminalWorkspace, TERMINAL_WORKSPACE_STORAGE_KEY } from "@/lib/terminal-workspace";
 import { TerminalSessionHistory } from "@/components/terminal-session-history";
+import { TunnelManager } from "@/components/tunnel-manager";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -302,6 +303,7 @@ function TerminalSessionPane({ hosts, locale, onAddHost, initialHost, onHostChan
           {sessionId && <span className="font-mono text-[10px]">Session {sessionId.slice(0, 8)}</span>}
         </div>
         {error && <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">{error}</div>}
+        {active && sessionId && <TunnelManager sessionId={sessionId} locale={locale} />}
       </CardContent>
     </Card>
   );
