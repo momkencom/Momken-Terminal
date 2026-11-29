@@ -1,246 +1,530 @@
 "use client";
 
 import { type FormEvent, useEffect, useMemo, useState } from "react";
+import {
+  Activity, ArrowDownUp, ArrowUpRight, Bell, ChevronDown, Clock3,
+  Command, Database, Folder, Globe2, KeyRound, LayoutDashboard,
+  LifeBuoy, Monitor, Moon, Plus, Search, Server, Settings2, ShieldCheck,
+  Sun, TerminalSquare, Wifi,
+} from "lucide-react";
+import { useTheme } from "next-themes";
+import { toast } from "sonner";
 
-type DisplayHost = { id?: string; name: string; address: string; region: string; status: string; cpu: number; memory: number; color: string; hostname?: string; port?: number; username?: string; auth_type?: string };
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Card, CardContent, CardDescription, CardHeader, CardTitle,
+} from "@/components/ui/card";
+import {
+  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Separator } from "@/components/ui/separator";
+import {
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+} from "@/components/ui/select";
+import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarInset, SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarSeparator, SidebarTrigger } from "@/components/ui/sidebar";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Textarea } from "@/components/ui/textarea";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
-type IconName = "grid" | "server" | "terminal" | "folder" | "database" | "activity" | "git" | "key" | "shield" | "settings" | "search" | "bell" | "plus" | "arrow" | "clock" | "cpu" | "memory" | "disk" | "globe" | "chevron" | "more" | "play" | "command" | "file" | "menu";
-
-const paths: Record<IconName, string> = {
-  grid: "M3 3h7v7H3zM14 3h7v7h-7zM14 14h7v7h-7zM3 14h7v7H3z",
-  server: "M4 4h16v6H4zM4 14h16v6H4zM7 7h.01M7 17h.01M11 7h6M11 17h6",
-  terminal: "m4 17 6-6-6-6M12 19h8",
-  folder: "M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
-  database: "M4 5c0-1.1 3.6-2 8-2s8 .9 8 2-3.6 2-8 2-8-.9-8-2zM4 5v14c0 1.1 3.6 2 8 2s8-.9 8-2V5M4 12c0 1.1 3.6 2 8 2s8-.9 8-2",
-  activity: "M3 12h4l3-8 4 16 3-8h4",
-  git: "M7 7h.01M17 17h.01M7 17h.01M17 7h.01M7 7v10h10V7H7zM7 12h10",
-  key: "M7 14a4 4 0 1 1 3.9-5H21v4h-3v3h-3v-3h-4.1A4 4 0 0 1 7 14z",
-  shield: "M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11zM9 12l2 2 4-4",
-  settings: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-1.8 3.1-.2-.1a1.7 1.7 0 0 0-1.8.1l-.2.1h-3.6l-.1-.2a1.7 1.7 0 0 0-1.6-1l-.2.1-3.1-1.8.1-.2a1.7 1.7 0 0 0-.1-1.8l-.1-.2v-3.6l.2-.1a1.7 1.7 0 0 0 1-1.6l-.1-.2 1.8-3.1.2.1a1.7 1.7 0 0 0 1.8-.1l.2-.1h3.6l.1.2a1.7 1.7 0 0 0 1.6 1l.2-.1 3.1 1.8-.1.2a1.7 1.7 0 0 0 .1 1.8l.1.2v3.6z",
-  search: "m20 20-4.5-4.5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0z",
-  bell: "M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4",
-  plus: "M12 5v14M5 12h14",
-  arrow: "M5 12h14m-7-7 7 7-7 7",
-  clock: "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 6v6l4 2",
-  cpu: "M9 9h6v6H9zM9 2v4m6-4v4M9 18v4m6-4v4M2 9h4m-4 6h4m12-6h4m-4 6h4",
-  memory: "M4 7h16v10H4zM8 7V4m4 3V4m4 3V4m-8 13v3m4-3v3m4-3v3",
-  disk: "M4 4h16v16H4zM8 4v5h8V4M8 16h.01M12 16h.01",
-  globe: "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20",
-  chevron: "m7 10 5 5 5-5",
-  more: "M5 12h.01M12 12h.01M19 12h.01",
-  play: "m8 5 12 7-12 7z",
-  command: "M9 7V5a2 2 0 1 0-2 2h10a2 2 0 1 0-2-2v14a2 2 0 1 0 2-2H7a2 2 0 1 0 2 2z",
-  file: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8M8 17h8",
-  menu: "M4 6h16M4 12h16M4 18h16",
+type Host = {
+  id: string;
+  name: string;
+  hostname: string;
+  port: number;
+  username: string;
+  auth_type: "password" | "private_key" | "agent";
+  notes: string;
+  created_at: string;
 };
 
-function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
-  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]} /></svg>;
-}
+type Locale = "ar" | "en";
+type Section = "overview" | "hosts" | "terminal" | "files" | "databases" | "monitoring" | "tunnels" | "recordings" | "keys" | "agents" | "audit" | "settings";
 
-const navigation: { group: string; items: { id: string; label: string; icon: IconName }[] }[] = [
-  { group: "WORKSPACE", items: [{ id: "overview", label: "Overview", icon: "grid" }, { id: "hosts", label: "Hosts", icon: "server" }, { id: "terminal", label: "Terminal", icon: "terminal" }, { id: "files", label: "Files", icon: "folder" }, { id: "databases", label: "Databases", icon: "database" }] },
-  { group: "OPERATIONS", items: [{ id: "monitoring", label: "Monitoring", icon: "activity" }, { id: "tunnels", label: "Port forwarding", icon: "git" }, { id: "recordings", label: "Recordings", icon: "clock" }, { id: "keys", label: "SSH keys", icon: "key" }] },
-  { group: "AUTOMATION", items: [{ id: "agents", label: "AI agents & MCP", icon: "command" }, { id: "audit", label: "Audit log", icon: "shield" }] },
+const copy = {
+  en: {
+    overview: "Overview", hosts: "Hosts", terminal: "Terminal", files: "Files", databases: "Databases",
+    monitoring: "Monitoring", tunnels: "Port forwarding", recordings: "Recordings", keys: "SSH keys",
+    agents: "AI agents & MCP", audit: "Audit log", settings: "Settings", workspace: "Workspace",
+    subtitle: "Your infrastructure, connected.", welcome: "Infrastructure overview",
+    search: "Search hosts, commands, files…", addHost: "Add host", import: "Import",
+    savedHosts: "Saved hosts", hostDescription: "Your SSH connection inventory",
+    name: "Name", endpoint: "Endpoint", user: "User", auth: "Authentication", created: "Added",
+    noHosts: "No hosts saved yet", noHostsDesc: "Add an SSH host to start building your infrastructure workspace.",
+    addFirst: "Add your first host", activeHosts: "Saved hosts", sessions: "Active sessions",
+    services: "Workspace services", security: "Credential security", encrypted: "Encrypted at rest",
+    recent: "Recent activity", noActivity: "Activity will appear here as you connect hosts and run sessions.",
+    quick: "Quick actions", connect: "Connect to a host", browse: "Browse remote files", manageKeys: "Manage SSH keys",
+    terminalTitle: "Terminal workspace", terminalDesc: "Choose a saved host to start an interactive SSH session.",
+    chooseHost: "Select a host", selectPlaceholder: "Choose an SSH host", startTerminal: "Start terminal",
+    comingSoon: "In the next build", comingDesc: "This workspace is being connected to the live SSH session engine. Saved hosts are ready.",
+    module: "Workspace module", moduleDesc: "This area is part of the Momken Terminal workspace. Its live service will be enabled in the next implementation phase.",
+    language: "العربية", appearance: "Toggle appearance", notifications: "Notifications",
+    hostSaved: "SSH host saved", encryptedNotice: "Credentials are encrypted before storage.",
+    hostName: "Host name", hostname: "Hostname or IP", port: "SSH port", username: "SSH username",
+    authMethod: "Authentication method", password: "Password", privateKey: "Private key", agent: "SSH agent",
+    credential: "Credential", notes: "Notes", optional: "Optional", cancel: "Cancel", save: "Save host",
+    saving: "Saving…", required: "This field is required", saveError: "Could not save host",
+    statusSaved: "Saved", noSearch: "No hosts match your search.", pro: "Infrastructure workspace",
+    help: "Help & documentation", online: "API connected", offline: "API unavailable", local: "Local development",
+  },
+  ar: {
+    overview: "نظرة عامة", hosts: "الخوادم", terminal: "الطرفية", files: "الملفات", databases: "قواعد البيانات",
+    monitoring: "المراقبة", tunnels: "تحويل المنافذ", recordings: "التسجيلات", keys: "مفاتيح SSH",
+    agents: "وكلاء الذكاء الاصطناعي وMCP", audit: "سجل التدقيق", settings: "الإعدادات", workspace: "مساحة العمل",
+    subtitle: "بنيتك التحتية، في مساحة عمل واحدة.", welcome: "نظرة عامة على البنية التحتية",
+    search: "ابحث عن خادم أو أمر أو ملف…", addHost: "إضافة خادم", import: "استيراد",
+    savedHosts: "الخوادم المحفوظة", hostDescription: "قائمة اتصالات SSH الخاصة بك",
+    name: "الاسم", endpoint: "العنوان", user: "المستخدم", auth: "المصادقة", created: "تاريخ الإضافة",
+    noHosts: "لا توجد خوادم محفوظة بعد", noHostsDesc: "أضف خادم SSH لبدء إعداد مساحة عمل البنية التحتية.",
+    addFirst: "أضف أول خادم", activeHosts: "الخوادم المحفوظة", sessions: "الجلسات النشطة",
+    services: "خدمات مساحة العمل", security: "أمان بيانات الاعتماد", encrypted: "تشفير أثناء التخزين",
+    recent: "النشاط الأخير", noActivity: "سيظهر النشاط هنا عند الاتصال بالخوادم وبدء الجلسات.",
+    quick: "إجراءات سريعة", connect: "الاتصال بخادم", browse: "تصفح الملفات البعيدة", manageKeys: "إدارة مفاتيح SSH",
+    terminalTitle: "مساحة الطرفية", terminalDesc: "اختر خادماً محفوظاً لبدء جلسة SSH تفاعلية.",
+    chooseHost: "اختر خادماً", selectPlaceholder: "اختر خادم SSH", startTerminal: "بدء الطرفية",
+    comingSoon: "في الإصدار القادم", comingDesc: "يجري ربط مساحة العمل بمحرك جلسات SSH المباشر. الخوادم المحفوظة جاهزة.",
+    module: "وحدة مساحة العمل", moduleDesc: "هذه المنطقة جزء من مساحة Momken Terminal. سيتم تفعيل خدمتها الفعلية في مرحلة التطوير القادمة.",
+    language: "English", appearance: "تغيير المظهر", notifications: "الإشعارات",
+    hostSaved: "تم حفظ خادم SSH", encryptedNotice: "يتم تشفير بيانات الاعتماد قبل تخزينها.",
+    hostName: "اسم الخادم", hostname: "اسم المضيف أو IP", port: "منفذ SSH", username: "اسم مستخدم SSH",
+    authMethod: "طريقة المصادقة", password: "كلمة المرور", privateKey: "مفتاح خاص", agent: "وكيل SSH",
+    credential: "بيانات الاعتماد", notes: "ملاحظات", optional: "اختياري", cancel: "إلغاء", save: "حفظ الخادم",
+    saving: "جارٍ الحفظ…", required: "هذا الحقل مطلوب", saveError: "تعذر حفظ الخادم",
+    statusSaved: "محفوظ", noSearch: "لا توجد خوادم تطابق البحث.", pro: "مساحة البنية التحتية",
+    help: "المساعدة والتوثيق", online: "واجهة API متصلة", offline: "واجهة API غير متاحة", local: "بيئة تطوير محلية",
+  },
+} satisfies Record<Locale, Record<string, string>>;
+
+const navGroups: { label: string; items: { id: Section; icon: typeof LayoutDashboard; badge?: string }[] }[] = [
+  { label: "WORKSPACE", items: [
+    { id: "overview", icon: LayoutDashboard }, { id: "hosts", icon: Server },
+    { id: "terminal", icon: TerminalSquare }, { id: "files", icon: Folder },
+    { id: "databases", icon: Database },
+  ]},
+  { label: "OPERATIONS", items: [
+    { id: "monitoring", icon: Activity }, { id: "tunnels", icon: ArrowDownUp },
+    { id: "recordings", icon: Clock3 }, { id: "keys", icon: KeyRound },
+  ]},
+  { label: "AUTOMATION", items: [
+    { id: "agents", icon: Command }, { id: "audit", icon: ShieldCheck },
+  ]},
 ];
-
-const demoHosts: DisplayHost[] = [
-  { name: "production-api-01", address: "10.0.1.12", region: "Frankfurt, DE", status: "Connected", cpu: 24, memory: 61, color: "blue" },
-  { name: "database-primary", address: "10.0.1.20", region: "Frankfurt, DE", status: "Connected", cpu: 38, memory: 72, color: "violet" },
-  { name: "staging-web", address: "10.0.2.08", region: "Helsinki, FI", status: "Offline", cpu: 0, memory: 0, color: "orange" },
-];
-
-const labels: Record<string, Record<string, string>> = {
-  en: { overview: "Overview", welcome: "Good morning", subtitle: "Here’s what’s happening across your infrastructure.", hosts: "Hosts", active: "Active sessions", health: "Fleet health", alerts: "Open alerts", recent: "Recent activity", quick: "Quick actions", add: "Add host", terminal: "New terminal", files: "Browse files", database: "Open database", allHosts: "All hosts", viewAll: "View all", online: "Online", offline: "Offline", connected: "Connected", usage: "Resource usage", cpu: "CPU", memory: "Memory", disk: "Disk", activity: "Activity", search: "Search hosts, commands, files…", demo: "Demo workspace", workspace: "Workspace", settings: "Settings", language: "العربية" },
-  ar: { overview: "نظرة عامة", welcome: "صباح الخير", subtitle: "إليك ملخص حالة البنية التحتية لديك.", hosts: "الخوادم", active: "الجلسات النشطة", health: "حالة الأسطول", alerts: "التنبيهات المفتوحة", recent: "النشاط الأخير", quick: "إجراءات سريعة", add: "إضافة خادم", terminal: "جلسة طرفية جديدة", files: "تصفح الملفات", database: "فتح قاعدة بيانات", allHosts: "كل الخوادم", viewAll: "عرض الكل", online: "متصل", offline: "غير متصل", connected: "متصل", usage: "استهلاك الموارد", cpu: "المعالج", memory: "الذاكرة", disk: "التخزين", activity: "النشاط", search: "ابحث عن خادم أو أمر أو ملف…", demo: "بيئة تجريبية", workspace: "مساحة العمل", settings: "الإعدادات", language: "English" },
-};
 
 export default function Home() {
-  const [section, setSection] = useState("overview");
-  const [locale, setLocale] = useState<"en" | "ar">("ar");
+  const [locale, setLocale] = useState<Locale>("ar");
+  const [section, setSection] = useState<Section>("overview");
+  const [hosts, setHosts] = useState<Host[]>([]);
+  const [loadingHosts, setLoadingHosts] = useState(true);
   const [query, setQuery] = useState("");
-  const [notice, setNotice] = useState("");
-  const [savedHosts, setSavedHosts] = useState<DisplayHost[] | null>(null);
   const [showAddHost, setShowAddHost] = useState(false);
-  const [authType, setAuthType] = useState("password");
+  const [authType, setAuthType] = useState<Host["auth_type"]>("password");
   const [savingHost, setSavingHost] = useState(false);
   const [hostError, setHostError] = useState("");
-  const t = labels[locale];
+  const [apiOnline, setApiOnline] = useState(false);
+  const [selectedHost, setSelectedHost] = useState("");
+  const { resolvedTheme, setTheme } = useTheme();
+  const t = copy[locale];
   const isRTL = locale === "ar";
-  const visibleHosts = savedHosts?.length ? savedHosts : demoHosts;
-  const filteredHosts = useMemo(() => visibleHosts.filter((host) => (host.name + host.address).toLowerCase().includes(query.toLowerCase())), [query, visibleHosts]);
 
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/v1/hosts").then((response) => { if (!response.ok) throw new Error("API unavailable"); return response.json(); }).then((items: Array<{ id: string; name: string; hostname: string; port: number; username: string; auth_type: string }>) => {
-      if (!cancelled) setSavedHosts(items.map((item) => ({ id: item.id, name: item.name, address: item.hostname + ":" + item.port, region: "Saved host", status: "Saved", cpu: 0, memory: 0, color: "blue", hostname: item.hostname, port: item.port, username: item.username, auth_type: item.auth_type })));
-    }).catch(() => { if (!cancelled) setSavedHosts(demoHosts); });
+    fetch("/api/v1/hosts", { cache: "no-store" })
+      .then((response) => {
+        if (!response.ok) throw new Error("API unavailable");
+        return response.json() as Promise<Host[]>;
+      })
+      .then((items) => {
+        if (cancelled) return;
+        setHosts(items);
+        setApiOnline(true);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setHosts([]);
+          setApiOnline(false);
+        }
+      })
+      .finally(() => { if (!cancelled) setLoadingHosts(false); });
     return () => { cancelled = true; };
   }, []);
+
+  const filteredHosts = useMemo(() => hosts.filter((host) =>
+    (host.name + " " + host.hostname + " " + host.username).toLowerCase().includes(query.toLowerCase())
+  ), [hosts, query]);
+
+  const currentTitle = t[section] ?? t.overview;
 
   async function saveHost(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSavingHost(true);
     setHostError("");
     const form = new FormData(event.currentTarget);
-    const payload = { name: String(form.get("name") ?? ""), hostname: String(form.get("hostname") ?? ""), port: Number(form.get("port") ?? 22), username: String(form.get("username") ?? ""), auth_type: authType, credential: authType === "agent" ? "" : String(form.get("credential") ?? ""), notes: String(form.get("notes") ?? "") };
+    const payload = {
+      name: String(form.get("name") ?? ""),
+      hostname: String(form.get("hostname") ?? ""),
+      port: Number(form.get("port") ?? 22),
+      username: String(form.get("username") ?? ""),
+      auth_type: authType,
+      credential: authType === "agent" ? "" : String(form.get("credential") ?? ""),
+      notes: String(form.get("notes") ?? ""),
+    };
     try {
-      const response = await fetch("/api/v1/hosts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+      const response = await fetch("/api/v1/hosts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
       const result = await response.json();
-      if (!response.ok) throw new Error(result.error ?? "Could not save host");
-      const saved: DisplayHost = { id: result.id, name: result.name, address: result.hostname + ":" + result.port, region: "Saved host", status: "Saved", cpu: 0, memory: 0, color: "blue", hostname: result.hostname, port: result.port, username: result.username, auth_type: result.auth_type };
-      setSavedHosts((current) => [...(current ?? []), saved]);
+      if (!response.ok) throw new Error(result.error ?? t.saveError);
+      setHosts((current) => [...current, result as Host]);
       setShowAddHost(false);
-      setNotice("Host saved. Credentials are encrypted at rest.");
+      toast.success(t.hostSaved, { description: t.encryptedNotice });
     } catch (error) {
-      setHostError(error instanceof Error ? error.message : "Could not save host");
+      const message = error instanceof Error ? error.message : t.saveError;
+      setHostError(message);
+      toast.error(t.saveError, { description: message });
     } finally {
       setSavingHost(false);
     }
   }
 
-  const sectionTitle = navigation.flatMap((group) => group.items).find((item) => item.id === section)?.label ?? (section === "overview" ? t.overview : section[0].toUpperCase() + section.slice(1));
+  function navigate(next: Section) {
+    setSection(next);
+    setQuery("");
+  }
 
   return (
-    <div className={`app-shell ${isRTL ? "rtl" : ""}`} dir={isRTL ? "rtl" : "ltr"}>
-      <aside className="sidebar">
-        <div className="brand-row">
-          <div className="brand-mark"><span>M</span></div>
-          <div className="brand-copy"><strong>momken<span>.</span></strong><small>TERMINAL</small></div>
-          <button className="icon-button mobile-menu" aria-label="Menu"><Icon name="menu" /></button>
-        </div>
-        <button className="workspace-switch"><div className="workspace-avatar">M</div><div className="workspace-name"><b>{t.workspace}</b><small>Momken infrastructure</small></div><Icon name="chevron" size={15} /></button>
-        <div className="nav-scroll">
-          {navigation.map((group) => <div className="nav-group" key={group.group}>
-            <div className="nav-label">{group.group}</div>
-            {group.items.map((item) => <button key={item.id} onClick={() => setSection(item.id)} className={`nav-item ${section === item.id ? "selected" : ""}`}><Icon name={item.icon} /><span>{item.label}</span>{item.id === "monitoring" && <i className="nav-dot" />}</button>)}
-          </div>)}
-        </div>
-        <div className="sidebar-bottom">
-          <div className="plan-card"><div className="plan-icon"><Icon name="shield" size={16} /></div><div><b>Pro workspace</b><small>Infrastructure tools</small></div><span className="plan-pill">PRO</span></div>
-          <button className="nav-item" onClick={() => setSection("settings")}><Icon name="settings" /><span>{t.settings}</span></button>
-          <div className="user-row"><div className="user-avatar">BA</div><div className="user-copy"><b>Barakani Admin</b><small>admin@momken.com</small></div><Icon name="more" /></div>
-        </div>
-      </aside>
+    <div dir={isRTL ? "rtl" : "ltr"} className="min-h-svh bg-background text-foreground">
+      <SidebarProvider defaultOpen>
+        <Sidebar side={isRTL ? "right" : "left"} variant="inset" collapsible="icon" dir={isRTL ? "rtl" : "ltr"}>
+          <SidebarHeader className="gap-4 p-4">
+            <div className="flex items-center gap-2.5 px-1">
+              <div className="grid size-9 place-items-center rounded-xl bg-primary text-primary-foreground shadow-sm">
+                <TerminalSquare className="size-5" />
+              </div>
+              <div className="min-w-0 flex-1 group-data-[collapsible=icon]:hidden">
+                <div className="text-base font-bold tracking-tight">momken<span className="text-primary">.</span></div>
+                <div className="text-[10px] font-semibold tracking-[0.22em] text-muted-foreground">TERMINAL</div>
+              </div>
+            </div>
+            <Button variant="outline" className="h-auto justify-start gap-2 px-2.5 py-2 group-data-[collapsible=icon]:justify-center">
+              <span className="grid size-7 shrink-0 place-items-center rounded-md bg-muted text-xs font-bold">M</span>
+              <span className="min-w-0 flex-1 text-start group-data-[collapsible=icon]:hidden">
+                <span className="block text-xs font-semibold">{t.workspace}</span>
+                <span className="block truncate text-[10px] text-muted-foreground">Momken infrastructure</span>
+              </span>
+              <ChevronDown className="size-4 text-muted-foreground group-data-[collapsible=icon]:hidden" />
+            </Button>
+          </SidebarHeader>
+          <SidebarSeparator />
+          <SidebarContent className="px-2 py-2">
+            {navGroups.map((group) => (
+              <SidebarGroup key={group.label} className="py-1">
+                <SidebarGroupLabel className="text-[10px] tracking-[0.14em]">{locale === "ar" ? ({ WORKSPACE: "مساحة العمل", OPERATIONS: "العمليات", AUTOMATION: "الأتمتة" } as Record<string, string>)[group.label] : group.label}</SidebarGroupLabel>
+                <SidebarGroupContent>
+                  <SidebarMenu>
+                    {group.items.map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <SidebarMenuItem key={item.id}>
+                          <SidebarMenuButton isActive={section === item.id} tooltip={t[item.id] ?? item.id} onClick={() => navigate(item.id)}>
+                            <Icon />
+                            <span>{t[item.id] ?? item.id}</span>
+                          </SidebarMenuButton>
+                          {item.id === "hosts" && hosts.length > 0 && <SidebarMenuBadge>{hosts.length}</SidebarMenuBadge>}
+                        </SidebarMenuItem>
+                      );
+                    })}
+                  </SidebarMenu>
+                </SidebarGroupContent>
+              </SidebarGroup>
+            ))}
+          </SidebarContent>
+          <SidebarFooter className="gap-2 p-3">
+            <div className="rounded-lg border bg-card p-3 group-data-[collapsible=icon]:hidden">
+              <div className="mb-1 flex items-center gap-2 text-xs font-semibold"><ShieldCheck className="size-4 text-primary" />{t.pro}</div>
+              <p className="text-[11px] leading-relaxed text-muted-foreground">{t.encryptedNotice}</p>
+            </div>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton isActive={section === "settings"} onClick={() => navigate("settings")}>
+                  <Settings2 /><span>{t.settings}</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton>
+                  <LifeBuoy /><span>{t.help}</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+            <Separator />
+            <div className="flex items-center gap-2 px-1 py-1 group-data-[collapsible=icon]:justify-center">
+              <div className="grid size-8 shrink-0 place-items-center rounded-full bg-primary/10 text-xs font-semibold text-primary">BA</div>
+              <div className="min-w-0 flex-1 group-data-[collapsible=icon]:hidden">
+                <div className="truncate text-xs font-semibold">Momken Admin</div>
+                <div className="truncate text-[10px] text-muted-foreground">admin@momken.com</div>
+              </div>
+              <Badge variant="secondary" className="group-data-[collapsible=icon]:hidden">DEV</Badge>
+            </div>
+          </SidebarFooter>
+        </Sidebar>
 
-      <main className="main-area">
-        <header className="topbar">
-          <div className="breadcrumbs"><span>Momken</span><span className="crumb-slash">/</span><b>{sectionTitle}</b></div>
-          <div className="top-actions">
-            <label className="search-box"><Icon name="search" size={17} /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t.search} /><kbd>⌘ K</kbd></label>
-            <button className="icon-button notification-button" aria-label="Notifications" onClick={() => setNotice("You’re all caught up. No new notifications.")}><Icon name="bell" /><i /></button>
-            <button className="language-button" onClick={() => setLocale(isRTL ? "en" : "ar")}><Icon name="globe" size={16} />{t.language}</button>
-          </div>
-        </header>
+        <SidebarInset className="min-h-svh bg-muted/30">
+          <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-3 border-b bg-background/90 px-3 backdrop-blur-md md:px-6">
+            <div className="flex min-w-0 items-center gap-3">
+              <SidebarTrigger />
+              <Separator orientation="vertical" className="h-5" />
+              <div className="min-w-0">
+                <div className="truncate text-xs text-muted-foreground">Momken / {t.workspace}</div>
+                <div className="truncate text-sm font-semibold">{currentTitle}</div>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <div className="relative hidden w-56 md:block">
+                <Search className="pointer-events-none absolute start-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t.search} className="h-8 ps-9 text-xs" />
+              </div>
+              <Tooltip>
+                <TooltipTrigger render={<Button variant="ghost" size="icon" aria-label={t.notifications} />}>
+                  <Bell className="size-4" />
+                </TooltipTrigger>
+                <TooltipContent>{t.notifications}</TooltipContent>
+              </Tooltip>
+              <Button variant="ghost" size="icon" aria-label={t.appearance} onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}>
+                {resolvedTheme === "dark" ? <Sun /> : <Moon />}
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => setLocale(isRTL ? "en" : "ar")} className="gap-1.5">
+                <Globe2 className="size-3.5" /><span>{t.language}</span>
+              </Button>
+            </div>
+          </header>
 
-        <div className="page-content">
-          {notice && <div className="notice-bar">{notice}<button onClick={() => setNotice("")}>×</button></div>}
-          <div className="page-heading">
-            <div><div className="eyebrow"><span className="live-pulse" />{t.demo}</div><h1>{section === "overview" ? t.welcome + " 👋" : sectionTitle}</h1><p>{section === "overview" ? t.subtitle : `Manage your ${sectionTitle.toLowerCase()} across your infrastructure.`}</p></div>
-            <div className="heading-actions"><button className="button button-outline" onClick={() => setNotice("Host import will be available after SSH host management is connected.")}>Import hosts</button><button className="button button-primary" onClick={() => { setHostError(""); setShowAddHost(true); }}><Icon name="plus" size={16} />{t.add}</button></div>
-          </div>
-
-          {section === "overview" ? <>
-            <div className="metrics-grid">
-              <Metric icon="server" label={t.hosts} value="12" change="+2 this week" trend="up" detail="10 online · 2 offline" />
-              <Metric icon="terminal" label={t.active} value="4" change="+1 this hour" trend="up" detail="Across 3 servers" />
-              <Metric icon="activity" label={t.health} value="98.4%" change="Healthy" trend="good" detail="All systems operational" />
-              <Metric icon="bell" label={t.alerts} value="2" change="1 high priority" trend="warning" detail="Needs your attention" />
+          <main className="mx-auto flex w-full max-w-[1600px] flex-1 flex-col gap-5 p-4 md:gap-6 md:p-6 lg:p-8">
+            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <span className="size-2 rounded-full bg-emerald-500" />
+                  {t.local}
+                  <Badge variant={apiOnline ? "secondary" : "outline"} className="font-normal">{apiOnline ? t.online : t.offline}</Badge>
+                </div>
+                <h1 className="text-2xl font-bold tracking-tight md:text-3xl">{section === "overview" ? t.welcome : currentTitle}</h1>
+                <p className="text-sm text-muted-foreground">{section === "overview" ? t.subtitle : currentTitle}</p>
+              </div>
+              <div className="flex gap-2">
+                {section === "hosts" && <Button variant="outline" onClick={() => toast.info("Host import will be enabled in a later phase.")}><ArrowDownUp data-icon="inline-start" />{t.import}</Button>}
+                <Button onClick={() => { setHostError(""); setShowAddHost(true); }}><Plus data-icon="inline-start" />{t.addHost}</Button>
+              </div>
             </div>
 
-            <div className="content-grid">
-              <section className="panel host-panel">
-                <div className="panel-header"><div><h2>{t.allHosts}</h2><p>Infrastructure endpoints and live status</p></div><button className="text-button" onClick={() => setSection("hosts")}>{t.viewAll}<Icon name="arrow" size={15} /></button></div>
-                <div className="host-table">
-                  <div className="table-head"><span>HOST</span><span>STATUS</span><span>CPU</span><span>MEMORY</span><span /></div>
-                  {filteredHosts.map((host) => <div className="host-row" key={host.name}>
-                    <div className="host-identity"><div className={`host-icon ${host.color}`}><Icon name="server" size={17} /></div><div><b>{host.name}</b><small>{host.address} · {host.region}</small></div></div>
-                    <div><span className={`status ${host.status === "Connected" ? "online" : "offline"}`}><i />{host.status === "Connected" ? t.connected : t.offline}</span></div>
-                    <Usage value={host.cpu} />
-                    <Usage value={host.memory} />
-                    <button className="icon-button row-more" aria-label="Host actions"><Icon name="more" /></button>
-                  </div>)}
-                  {filteredHosts.length === 0 && <div className="empty-state">No hosts match your search.</div>}
-                </div>
-                <div className="panel-footer"><span>Showing {filteredHosts.length} of 12 hosts</span><button onClick={() => setSection("hosts")}>Manage hosts <Icon name="arrow" size={14} /></button></div>
-              </section>
+            {section === "overview" ? (
+              <>
+                <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                  <MetricCard title={t.activeHosts} value={String(hosts.length)} note={t.savedHosts} icon={Server} />
+                  <MetricCard title={t.sessions} value="—" note={t.comingSoon} icon={TerminalSquare} />
+                  <MetricCard title={t.services} value="2" note="Web · API" icon={Monitor} />
+                  <MetricCard title={t.security} value={t.encrypted} note="AES-256-GCM" icon={ShieldCheck} />
+                </section>
+                <section className="grid gap-4 xl:grid-cols-[minmax(0,1.65fr)_minmax(300px,1fr)]">
+                  <Card>
+                    <CardHeader className="flex-row items-center justify-between space-y-0">
+                      <div className="space-y-1">
+                        <CardTitle>{t.savedHosts}</CardTitle>
+                        <CardDescription>{t.hostDescription}</CardDescription>
+                      </div>
+                      <Button variant="ghost" size="sm" onClick={() => navigate("hosts")}>{t.hosts}<ArrowUpRight data-icon="inline-end" /></Button>
+                    </CardHeader>
+                    <CardContent>
+                      <HostsTable hosts={hosts.slice(0, 5)} loading={loadingHosts} locale={locale} />
+                    </CardContent>
+                  </Card>
+                  <Card>
+                    <CardHeader>
+                      <CardTitle>{t.quick}</CardTitle>
+                      <CardDescription>{t.subtitle}</CardDescription>
+                    </CardHeader>
+                    <CardContent className="grid gap-2">
+                      <QuickAction icon={TerminalSquare} title={t.connect} desc={t.terminalDesc} onClick={() => navigate("terminal")} />
+                      <QuickAction icon={Folder} title={t.browse} desc="SFTP" onClick={() => navigate("files")} />
+                      <QuickAction icon={KeyRound} title={t.manageKeys} desc="OpenSSH" onClick={() => navigate("keys")} />
+                    </CardContent>
+                  </Card>
+                </section>
+                <Card>
+                  <CardHeader>
+                    <CardTitle>{t.recent}</CardTitle>
+                    <CardDescription>{t.noActivity}</CardDescription>
+                  </CardHeader>
+                  <CardContent><div className="flex items-center gap-3 rounded-lg border border-dashed p-4 text-sm text-muted-foreground"><Clock3 className="size-4" />{t.noActivity}</div></CardContent>
+                </Card>
+              </>
+            ) : section === "hosts" ? (
+              <Card>
+                <CardHeader className="flex-row items-center justify-between space-y-0">
+                  <div className="space-y-1"><CardTitle>{t.savedHosts}</CardTitle><CardDescription>{t.hostDescription}</CardDescription></div>
+                  <Badge variant="secondary">{hosts.length}</Badge>
+                </CardHeader>
+                <CardContent>
+                  <HostsTable hosts={filteredHosts} loading={loadingHosts} locale={locale} emptyAction={() => setShowAddHost(true)} />
+                </CardContent>
+              </Card>
+            ) : section === "terminal" ? (
+              <Card>
+                <CardHeader>
+                  <CardTitle>{t.terminalTitle}</CardTitle>
+                  <CardDescription>{t.terminalDesc}</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <Field className="max-w-md">
+                    <FieldLabel>{t.chooseHost}</FieldLabel>
+                    <Select value={selectedHost} onValueChange={(value) => setSelectedHost(value ?? "")}>
+                      <SelectTrigger><SelectValue placeholder={t.selectPlaceholder} /></SelectTrigger>
+                      <SelectContent>
+                        {hosts.map((host) => <SelectItem key={host.id} value={host.id}>{host.name} · {host.hostname}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  </Field>
+                  <div className="rounded-xl border bg-zinc-950 p-4 font-mono text-xs text-zinc-300">
+                    <div className="mb-4 flex items-center gap-2 border-b border-white/10 pb-3 text-zinc-400"><span className="size-2 rounded-full bg-red-400" /><span className="size-2 rounded-full bg-yellow-400" /><span className="size-2 rounded-full bg-green-400" /><span className="ms-2">momken-terminal</span></div>
+                    <p className="text-emerald-400">Momken Terminal · SSH workspace</p>
+                    <p className="mt-2 text-zinc-500">{t.comingDesc}</p>
+                    <p className="mt-4 text-zinc-400">Select a host to prepare a session<span className="animate-pulse">_</span></p>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <Badge variant="outline"><Wifi className="me-1 size-3" />{t.comingSoon}</Badge>
+                    <Button disabled={!selectedHost} onClick={() => toast.info(t.comingDesc)}>{t.startTerminal}<ArrowUpRight data-icon="inline-end" /></Button>
+                  </div>
+                </CardContent>
+              </Card>
+            ) : (
+              <Card className="flex min-h-[360px] flex-col items-center justify-center text-center">
+                <CardContent className="flex max-w-md flex-col items-center gap-3 pt-10">
+                  <div className="grid size-14 place-items-center rounded-2xl bg-primary/10 text-primary"><ModuleIcon section={section} /></div>
+                  <Badge variant="outline">{t.module}</Badge>
+                  <CardTitle className="text-xl">{currentTitle}</CardTitle>
+                  <CardDescription>{t.moduleDesc}</CardDescription>
+                  <Button variant="outline" onClick={() => navigate("overview")}>{t.overview}</Button>
+                </CardContent>
+              </Card>
+            )}
+            <footer className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t pt-4 text-xs text-muted-foreground">
+              <span>© 2026 Momken Terminal</span>
+              <span className="flex items-center gap-2"><span className="size-2 rounded-full bg-emerald-500" />{t.local} · v0.2.0</span>
+            </footer>
+          </main>
+        </SidebarInset>
+      </SidebarProvider>
 
-              <section className="panel activity-panel">
-                <div className="panel-header"><div><h2>{t.recent}</h2><p>Latest infrastructure events</p></div><button className="icon-button" aria-label="More activity"><Icon name="more" /></button></div>
-                <div className="timeline">
-                  <Activity icon="terminal" color="blue" title="SSH session established" desc="production-api-01 · root" time="2 min ago" />
-                  <Activity icon="key" color="violet" title="SSH key rotated" desc="deploy-key-prod" time="28 min ago" />
-                  <Activity icon="database" color="green" title="Database backup completed" desc="database-primary · 2.4 GB" time="1 hour ago" />
-                  <Activity icon="shield" color="orange" title="New agent API key created" desc="Read-only · 3 hosts" time="3 hours ago" />
-                </div>
-                <button className="activity-link" onClick={() => setSection("audit")}>View audit log <Icon name="arrow" size={14} /></button>
-              </section>
-            </div>
-
-            <div className="bottom-grid">
-              <section className="panel resource-panel">
-                <div className="panel-header"><div><h2>{t.usage}</h2><p>Average resource consumption · last 24 hours</p></div><button className="select-button">Last 24 hours <Icon name="chevron" size={14} /></button></div>
-                <div className="resource-content">
-                  <div className="resource-chart"><div className="chart-y"><span>100%</span><span>75%</span><span>50%</span><span>25%</span><span>0%</span></div><div className="chart-main"><div className="chart-gridlines"><i/><i/><i/><i/><i/></div><svg viewBox="0 0 620 160" preserveAspectRatio="none" className="chart-svg"><defs><linearGradient id="area" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="#6485f5" stopOpacity=".22"/><stop offset="100%" stopColor="#6485f5" stopOpacity="0"/></linearGradient></defs><path d="M0 104 C25 98 32 88 55 93 S95 114 120 88 S155 62 180 76 S220 96 245 72 S280 60 305 69 S345 92 370 64 S405 52 430 65 S470 84 495 58 S535 48 560 61 S595 38 620 45 L620 160 L0 160Z" fill="url(#area)"/><path d="M0 104 C25 98 32 88 55 93 S95 114 120 88 S155 62 180 76 S220 96 245 72 S280 60 305 69 S345 92 370 64 S405 52 430 65 S470 84 495 58 S535 48 560 61 S595 38 620 45" fill="none" stroke="#6485f5" strokeWidth="2.5" vectorEffect="non-scaling-stroke"/></svg><div className="chart-x"><span>00:00</span><span>04:00</span><span>08:00</span><span>12:00</span><span>16:00</span><span>20:00</span><span>Now</span></div></div></div>
-                  <div className="resource-legend"><span><i className="legend-blue" />CPU <b>32%</b></span><span><i className="legend-violet" />Memory <b>64%</b></span><span><i className="legend-green" />Disk <b>48%</b></span></div>
-                </div>
-              </section>
-              <section className="panel quick-panel">
-                <div className="panel-header"><div><h2>{t.quick}</h2><p>Jump straight into your workflow</p></div></div>
-                <div className="quick-actions">
-                  <QuickAction icon="terminal" title="New terminal" desc="Connect to a host" onClick={() => setSection("terminal")} />
-                  <QuickAction icon="folder" title="Browse files" desc="Open SFTP manager" onClick={() => setSection("files")} />
-                  <QuickAction icon="database" title="Database client" desc="Run a SQL query" onClick={() => setSection("databases")} />
-                  <QuickAction icon="command" title="Connect an agent" desc="Configure MCP access" onClick={() => setSection("agents")} />
-                </div>
-              </section>
-            </div>
-          </> : section === "hosts" ? <section className="panel host-manager">
-            <div className="panel-header"><div><h2>Saved hosts</h2><p>Host credentials are encrypted by the API and never returned to the browser.</p></div><button className="button button-primary" onClick={() => { setHostError(""); setShowAddHost(true); }}><Icon name="plus" size={15} /> Add host</button></div>
-            {savedHosts?.length ? savedHosts.map((host) => <div className="host-row manager-row" key={host.id ?? host.name}>
-              <div className="host-identity"><div className="host-icon blue"><Icon name="server" size={17} /></div><div><b>{host.name}</b><small>{host.username}@{host.address}</small></div></div>
-              <span className="status online"><i />Saved</span><span className="auth-type">{host.auth_type?.replace("_", " ")}</span><span className="auth-type">SSH · {host.port}</span>
-            </div>) : <div className="empty-state">No saved hosts yet. Add your first SSH host to get started.</div>}
-          </section> : <section className="panel module-placeholder">
-            <div className="module-icon"><Icon name={navigation.flatMap((g) => g.items).find((i) => i.id === section)?.icon ?? "settings"} size={24} /></div>
-            <h2>{sectionTitle}</h2>
-            <p>This module is included in the Momken Terminal roadmap. The dashboard shell is ready; the secure service integration is being implemented next.</p>
-            <button className="button button-primary" onClick={() => setSection("overview")}>Back to overview <Icon name="arrow" size={15} /></button>
-          </section>}
-          <footer className="page-footer"><span>Momken Terminal <b>v0.1.0</b></span><span><i className="live-pulse" /> All systems operational</span><span>© 2026 Momken</span></footer>
-        </div>
-      </main>
-      {showAddHost && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowAddHost(false); }}>
-        <section className="host-modal" role="dialog" aria-modal="true" aria-labelledby="host-modal-title">
-          <div className="modal-heading"><div><h2 id="host-modal-title">Add SSH host</h2><p>Credentials are encrypted before they are stored.</p></div><button className="icon-button" type="button" aria-label="Close" onClick={() => setShowAddHost(false)}>×</button></div>
-          <form onSubmit={saveHost}>
-            <div className="form-grid">
-              <label>Host name<input name="name" placeholder="production-api-01" required maxLength={80} /></label>
-              <label>Hostname / IP<input name="hostname" placeholder="server.example.com" required maxLength={255} /></label>
-              <label>SSH port<input name="port" type="number" min="1" max="65535" defaultValue="22" required /></label>
-              <label>Username<input name="username" placeholder="ubuntu" required maxLength={80} /></label>
-              <label className="form-wide">Authentication<select value={authType} onChange={(event) => setAuthType(event.target.value)}><option value="password">Password</option><option value="private_key">Private key</option><option value="agent">SSH agent (server-side)</option></select></label>
-              {authType !== "agent" && <label className="form-wide">{authType === "private_key" ? "Private key" : "Password"}<textarea name="credential" placeholder={authType === "private_key" ? "-----BEGIN OPENSSH PRIVATE KEY-----" : "SSH password"} required rows={authType === "private_key" ? 5 : 2} /></label>}
-              <label className="form-wide">Notes <textarea name="notes" placeholder="Optional notes for this host" rows={2} /></label>
-            </div>
-            {hostError && <div className="form-error">{hostError}</div>}
-            <div className="modal-actions"><button type="button" className="button button-outline" onClick={() => setShowAddHost(false)}>Cancel</button><button type="submit" className="button button-primary" disabled={savingHost}>{savingHost ? "Saving…" : "Save host"}</button></div>
+      <Dialog open={showAddHost} onOpenChange={setShowAddHost}>
+        <DialogContent className="max-h-[min(90vh,760px)] overflow-y-auto sm:max-w-lg" dir={isRTL ? "rtl" : "ltr"}>
+          <DialogHeader>
+            <DialogTitle>{t.addHost}</DialogTitle>
+            <DialogDescription>{t.encryptedNotice}</DialogDescription>
+          </DialogHeader>
+          <form onSubmit={saveHost} className="space-y-4">
+            <FieldGroup>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field><FieldLabel htmlFor="host-name">{t.hostName}</FieldLabel><Input id="host-name" name="name" required maxLength={80} placeholder="production-api-01" /></Field>
+                <Field><FieldLabel htmlFor="host-hostname">{t.hostname}</FieldLabel><Input id="host-hostname" name="hostname" required maxLength={255} placeholder="server.example.com" /></Field>
+                <Field><FieldLabel htmlFor="host-port">{t.port}</FieldLabel><Input id="host-port" name="port" type="number" min="1" max="65535" defaultValue="22" required /></Field>
+                <Field><FieldLabel htmlFor="host-username">{t.username}</FieldLabel><Input id="host-username" name="username" required maxLength={80} placeholder="ubuntu" /></Field>
+              </div>
+              <Field>
+                <FieldLabel>{t.authMethod}</FieldLabel>
+                <Select value={authType} onValueChange={(value) => setAuthType(value as Host["auth_type"])}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="password">{t.password}</SelectItem>
+                    <SelectItem value="private_key">{t.privateKey}</SelectItem>
+                    <SelectItem value="agent">{t.agent}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
+              {authType !== "agent" && <Field>
+                <FieldLabel htmlFor="host-credential">{t.credential}</FieldLabel>
+                {authType === "private_key"
+                  ? <Textarea id="host-credential" name="credential" required rows={5} placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" className="font-mono text-xs" />
+                  : <Input id="host-credential" name="credential" type="password" required autoComplete="new-password" />}
+                <FieldDescription>{t.encryptedNotice}</FieldDescription>
+              </Field>}
+              <Field>
+                <FieldLabel htmlFor="host-notes">{t.notes} ({t.optional})</FieldLabel>
+                <Textarea id="host-notes" name="notes" rows={2} />
+              </Field>
+              {hostError && <FieldError>{hostError}</FieldError>}
+            </FieldGroup>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setShowAddHost(false)}>{t.cancel}</Button>
+              <Button type="submit" disabled={savingHost}>{savingHost ? t.saving : t.save}</Button>
+            </DialogFooter>
           </form>
-        </section>
-      </div>}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
 
-function Metric({ icon, label, value, change, trend, detail }: { icon: IconName; label: string; value: string; change: string; trend: string; detail: string }) {
-  return <div className="metric-card"><div className="metric-top"><span>{label}</span><div className="metric-icon"><Icon name={icon} size={17} /></div></div><div className="metric-value">{value}</div><div className="metric-bottom"><span className={`metric-change ${trend}`}>{change}</span><span>{detail}</span></div></div>;
+function MetricCard({ title, value, note, icon: Icon }: { title: string; value: string; note: string; icon: typeof Server }) {
+  return (
+    <Card size="sm">
+      <CardHeader className="flex-row items-center justify-between space-y-0">
+        <CardDescription>{title}</CardDescription>
+        <div className="grid size-8 place-items-center rounded-lg bg-primary/10 text-primary"><Icon className="size-4" /></div>
+      </CardHeader>
+      <CardContent className="space-y-1">
+        <div className="text-2xl font-bold tabular-nums tracking-tight">{value}</div>
+        <p className="text-xs text-muted-foreground">{note}</p>
+      </CardContent>
+    </Card>
+  );
 }
-function Usage({ value }: { value: number }) {
-  return <div className="usage-cell"><div className="usage-track"><i style={{ width: value + "%" }} /></div><span>{value}%</span></div>;
+
+function HostsTable({ hosts, loading, locale, emptyAction }: { hosts: Host[]; loading: boolean; locale: Locale; emptyAction?: () => void }) {
+  const t = copy[locale];
+  if (loading) return <div className="space-y-3">{[1, 2, 3].map((n) => <Skeleton key={n} className="h-12 w-full" />)}</div>;
+  if (!hosts.length) return (
+    <div className="flex flex-col items-center gap-3 py-10 text-center">
+      <div className="grid size-12 place-items-center rounded-xl bg-muted"><Server className="size-5 text-muted-foreground" /></div>
+      <div className="space-y-1"><p className="text-sm font-medium">{t.noHosts}</p><p className="max-w-sm text-xs text-muted-foreground">{t.noHostsDesc}</p></div>
+      {emptyAction && <Button size="sm" onClick={emptyAction}><Plus data-icon="inline-start" />{t.addFirst}</Button>}
+    </div>
+  );
+  return (
+    <Table>
+      <TableHeader><TableRow><TableHead>{t.name}</TableHead><TableHead>{t.endpoint}</TableHead><TableHead>{t.user}</TableHead><TableHead>{t.auth}</TableHead><TableHead>{t.created}</TableHead></TableRow></TableHeader>
+      <TableBody>
+        {hosts.map((host) => <TableRow key={host.id}>
+          <TableCell className="font-medium">{host.name}</TableCell>
+          <TableCell className="font-mono text-xs text-muted-foreground">{host.hostname}:{host.port}</TableCell>
+          <TableCell>{host.username}</TableCell>
+          <TableCell><Badge variant="secondary">{host.auth_type.replace("_", " ")}</Badge></TableCell>
+          <TableCell className="text-xs text-muted-foreground">{new Date(host.created_at).toLocaleDateString(locale === "ar" ? "ar-YE" : "en-US")}</TableCell>
+        </TableRow>)}
+      </TableBody>
+    </Table>
+  );
 }
-function Activity({ icon, color, title, desc, time }: { icon: IconName; color: string; title: string; desc: string; time: string }) {
-  return <div className="activity-item"><div className={`activity-icon ${color}`}><Icon name={icon} size={16} /></div><div className="activity-copy"><b>{title}</b><small>{desc}</small></div><time>{time}</time></div>;
+
+function QuickAction({ icon: Icon, title, desc, onClick }: { icon: typeof TerminalSquare; title: string; desc: string; onClick: () => void }) {
+  return (
+    <Button variant="outline" className="h-auto w-full justify-start gap-3 px-3 py-3 text-start" onClick={onClick}>
+      <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><Icon className="size-4" /></span>
+      <span className="min-w-0 flex-1"><span className="block text-sm font-medium">{title}</span><span className="block text-xs text-muted-foreground">{desc}</span></span>
+      <ArrowUpRight className="size-4 text-muted-foreground" />
+    </Button>
+  );
 }
-function QuickAction({ icon, title, desc, onClick }: { icon: IconName; title: string; desc: string; onClick: () => void }) {
-  return <button className="quick-action" onClick={onClick}><div className="quick-icon"><Icon name={icon} size={18} /></div><div><b>{title}</b><small>{desc}</small></div><Icon name="arrow" size={15} /></button>;
+
+function ModuleIcon({ section }: { section: Section }) {
+  const icons: Record<Section, typeof LayoutDashboard> = {
+    overview: LayoutDashboard, hosts: Server, terminal: TerminalSquare, files: Folder,
+    databases: Database, monitoring: Activity, tunnels: ArrowDownUp, recordings: Clock3,
+    keys: KeyRound, agents: Command, audit: ShieldCheck, settings: Settings2,
+  };
+  const Icon = icons[section];
+  return <Icon className="size-6" />;
 }
