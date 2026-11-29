@@ -3,6 +3,7 @@
 A self-hostable, web-first infrastructure workspace inspired by modern SSH clients and agent-native terminal platforms.
 
 ## Product scope
+
 - SSH terminal sessions with tabs, reconnect, scrollback and session restore
 - Host folders, tags, snippets, per-host command history and jump hosts
 - SFTP browser/editor and dual-pane transfers
@@ -14,12 +15,23 @@ A self-hostable, web-first infrastructure workspace inspired by modern SSH clien
 - Arabic/English UI, RTL, responsive layouts
 
 ## Architecture
-- apps/web: Next.js App Router, TypeScript, Tailwind and shadcn/ui
-- services/api: Go HTTP/WebSocket API; owns auth boundaries, SSH, SFTP, jobs and policy enforcement
-- PostgreSQL: durable application data; no SQLite
-- WebSocket: interactive terminal I/O; browser never receives SSH private keys
 
-## Development
-API: cd services/api && go test ./... && go run ./cmd/api
-Web: cd apps/web && npm install && npm run dev
-The API defaults to 127.0.0.1:8081. Set API_ADDR to change it.
+- `apps/web`: Next.js App Router, TypeScript and Tailwind UI
+- `services/api`: Go HTTP API; owns database access, credential encryption and future SSH/SFTP sessions
+- PostgreSQL 17: durable application data; no SQLite
+- AES-256-GCM: host credentials are encrypted before persistence and never returned by API responses
+
+## Local development
+
+1. Copy `.env.example` to `.env` and set a random PostgreSQL password plus a 32-byte encryption key (`openssl rand -hex 32`). Keep `.env` private; it is git-ignored.
+2. Start PostgreSQL 17 on `127.0.0.1:5433` (the development server uses an isolated `momken-terminal-postgres` container and `momken-terminal-pgdata` volume).
+3. Apply `services/api/migrations/001_initial.sql`.
+4. Start the API: `cd services/api && go run ./cmd/api`.
+5. Start the web app: `cd apps/web && npm install && npm run dev`.
+
+The API defaults to `127.0.0.1:8081`; Next.js proxies `/api/*` to it. The current local single-user API is intentionally loopback-only and is not ready for public exposure. Production deployment requires account authentication, TLS, CSRF/origin controls and per-user authorization before binding the API publicly.
+
+## Checks
+
+- API: `cd services/api && go test ./...`
+- Web: `cd apps/web && npm run lint && npm run build`

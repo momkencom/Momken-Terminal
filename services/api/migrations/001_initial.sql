@@ -55,3 +55,7 @@ CREATE TABLE IF NOT EXISTS audit_events (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS audit_events_user_time_idx ON audit_events(user_id, created_at DESC);
+
+INSERT INTO users (email, display_name)
+VALUES ('admin@momken.com', 'Momken Admin')
+ON CONFLICT (email) DO NOTHING;

@@ -1,6 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useState } from "react";
+
+type DisplayHost = { id?: string; name: string; address: string; region: string; status: string; cpu: number; memory: number; color: string; hostname?: string; port?: number; username?: string; auth_type?: string };
 
 type IconName = "grid" | "server" | "terminal" | "folder" | "database" | "activity" | "git" | "key" | "shield" | "settings" | "search" | "bell" | "plus" | "arrow" | "clock" | "cpu" | "memory" | "disk" | "globe" | "chevron" | "more" | "play" | "command" | "file" | "menu";
 
@@ -42,7 +44,7 @@ const navigation: { group: string; items: { id: string; label: string; icon: Ico
   { group: "AUTOMATION", items: [{ id: "agents", label: "AI agents & MCP", icon: "command" }, { id: "audit", label: "Audit log", icon: "shield" }] },
 ];
 
-const hosts = [
+const demoHosts: DisplayHost[] = [
   { name: "production-api-01", address: "10.0.1.12", region: "Frankfurt, DE", status: "Connected", cpu: 24, memory: 61, color: "blue" },
   { name: "database-primary", address: "10.0.1.20", region: "Frankfurt, DE", status: "Connected", cpu: 38, memory: 72, color: "violet" },
   { name: "staging-web", address: "10.0.2.08", region: "Helsinki, FI", status: "Offline", cpu: 0, memory: 0, color: "orange" },
@@ -58,9 +60,44 @@ export default function Home() {
   const [locale, setLocale] = useState<"en" | "ar">("ar");
   const [query, setQuery] = useState("");
   const [notice, setNotice] = useState("");
+  const [savedHosts, setSavedHosts] = useState<DisplayHost[] | null>(null);
+  const [showAddHost, setShowAddHost] = useState(false);
+  const [authType, setAuthType] = useState("password");
+  const [savingHost, setSavingHost] = useState(false);
+  const [hostError, setHostError] = useState("");
   const t = labels[locale];
   const isRTL = locale === "ar";
-  const filteredHosts = useMemo(() => hosts.filter((host) => (host.name + host.address).toLowerCase().includes(query.toLowerCase())), [query]);
+  const visibleHosts = savedHosts?.length ? savedHosts : demoHosts;
+  const filteredHosts = useMemo(() => visibleHosts.filter((host) => (host.name + host.address).toLowerCase().includes(query.toLowerCase())), [query, visibleHosts]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/v1/hosts").then((response) => { if (!response.ok) throw new Error("API unavailable"); return response.json(); }).then((items: Array<{ id: string; name: string; hostname: string; port: number; username: string; auth_type: string }>) => {
+      if (!cancelled) setSavedHosts(items.map((item) => ({ id: item.id, name: item.name, address: item.hostname + ":" + item.port, region: "Saved host", status: "Saved", cpu: 0, memory: 0, color: "blue", hostname: item.hostname, port: item.port, username: item.username, auth_type: item.auth_type })));
+    }).catch(() => { if (!cancelled) setSavedHosts(demoHosts); });
+    return () => { cancelled = true; };
+  }, []);
+
+  async function saveHost(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSavingHost(true);
+    setHostError("");
+    const form = new FormData(event.currentTarget);
+    const payload = { name: String(form.get("name") ?? ""), hostname: String(form.get("hostname") ?? ""), port: Number(form.get("port") ?? 22), username: String(form.get("username") ?? ""), auth_type: authType, credential: authType === "agent" ? "" : String(form.get("credential") ?? ""), notes: String(form.get("notes") ?? "") };
+    try {
+      const response = await fetch("/api/v1/hosts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error ?? "Could not save host");
+      const saved: DisplayHost = { id: result.id, name: result.name, address: result.hostname + ":" + result.port, region: "Saved host", status: "Saved", cpu: 0, memory: 0, color: "blue", hostname: result.hostname, port: result.port, username: result.username, auth_type: result.auth_type };
+      setSavedHosts((current) => [...(current ?? []), saved]);
+      setShowAddHost(false);
+      setNotice("Host saved. Credentials are encrypted at rest.");
+    } catch (error) {
+      setHostError(error instanceof Error ? error.message : "Could not save host");
+    } finally {
+      setSavingHost(false);
+    }
+  }
 
   const sectionTitle = navigation.flatMap((group) => group.items).find((item) => item.id === section)?.label ?? (section === "overview" ? t.overview : section[0].toUpperCase() + section.slice(1));
 
@@ -100,7 +137,7 @@ export default function Home() {
           {notice && <div className="notice-bar">{notice}<button onClick={() => setNotice("")}>×</button></div>}
           <div className="page-heading">
             <div><div className="eyebrow"><span className="live-pulse" />{t.demo}</div><h1>{section === "overview" ? t.welcome + " 👋" : sectionTitle}</h1><p>{section === "overview" ? t.subtitle : `Manage your ${sectionTitle.toLowerCase()} across your infrastructure.`}</p></div>
-            <div className="heading-actions"><button className="button button-outline" onClick={() => setNotice("Host import will be available after SSH host management is connected.")}>Import hosts</button><button className="button button-primary" onClick={() => setSection("hosts")}><Icon name="plus" size={16} />{t.add}</button></div>
+            <div className="heading-actions"><button className="button button-outline" onClick={() => setNotice("Host import will be available after SSH host management is connected.")}>Import hosts</button><button className="button button-primary" onClick={() => { setHostError(""); setShowAddHost(true); }}><Icon name="plus" size={16} />{t.add}</button></div>
           </div>
 
           {section === "overview" ? <>
@@ -158,7 +195,13 @@ export default function Home() {
                 </div>
               </section>
             </div>
-          </> : <section className="panel module-placeholder">
+          </> : section === "hosts" ? <section className="panel host-manager">
+            <div className="panel-header"><div><h2>Saved hosts</h2><p>Host credentials are encrypted by the API and never returned to the browser.</p></div><button className="button button-primary" onClick={() => { setHostError(""); setShowAddHost(true); }}><Icon name="plus" size={15} /> Add host</button></div>
+            {savedHosts?.length ? savedHosts.map((host) => <div className="host-row manager-row" key={host.id ?? host.name}>
+              <div className="host-identity"><div className="host-icon blue"><Icon name="server" size={17} /></div><div><b>{host.name}</b><small>{host.username}@{host.address}</small></div></div>
+              <span className="status online"><i />Saved</span><span className="auth-type">{host.auth_type?.replace("_", " ")}</span><span className="auth-type">SSH · {host.port}</span>
+            </div>) : <div className="empty-state">No saved hosts yet. Add your first SSH host to get started.</div>}
+          </section> : <section className="panel module-placeholder">
             <div className="module-icon"><Icon name={navigation.flatMap((g) => g.items).find((i) => i.id === section)?.icon ?? "settings"} size={24} /></div>
             <h2>{sectionTitle}</h2>
             <p>This module is included in the Momken Terminal roadmap. The dashboard shell is ready; the secure service integration is being implemented next.</p>
@@ -167,6 +210,24 @@ export default function Home() {
           <footer className="page-footer"><span>Momken Terminal <b>v0.1.0</b></span><span><i className="live-pulse" /> All systems operational</span><span>© 2026 Momken</span></footer>
         </div>
       </main>
+      {showAddHost && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowAddHost(false); }}>
+        <section className="host-modal" role="dialog" aria-modal="true" aria-labelledby="host-modal-title">
+          <div className="modal-heading"><div><h2 id="host-modal-title">Add SSH host</h2><p>Credentials are encrypted before they are stored.</p></div><button className="icon-button" type="button" aria-label="Close" onClick={() => setShowAddHost(false)}>×</button></div>
+          <form onSubmit={saveHost}>
+            <div className="form-grid">
+              <label>Host name<input name="name" placeholder="production-api-01" required maxLength={80} /></label>
+              <label>Hostname / IP<input name="hostname" placeholder="server.example.com" required maxLength={255} /></label>
+              <label>SSH port<input name="port" type="number" min="1" max="65535" defaultValue="22" required /></label>
+              <label>Username<input name="username" placeholder="ubuntu" required maxLength={80} /></label>
+              <label className="form-wide">Authentication<select value={authType} onChange={(event) => setAuthType(event.target.value)}><option value="password">Password</option><option value="private_key">Private key</option><option value="agent">SSH agent (server-side)</option></select></label>
+              {authType !== "agent" && <label className="form-wide">{authType === "private_key" ? "Private key" : "Password"}<textarea name="credential" placeholder={authType === "private_key" ? "-----BEGIN OPENSSH PRIVATE KEY-----" : "SSH password"} required rows={authType === "private_key" ? 5 : 2} /></label>}
+              <label className="form-wide">Notes <textarea name="notes" placeholder="Optional notes for this host" rows={2} /></label>
+            </div>
+            {hostError && <div className="form-error">{hostError}</div>}
+            <div className="modal-actions"><button type="button" className="button button-outline" onClick={() => setShowAddHost(false)}>Cancel</button><button type="submit" className="button button-primary" disabled={savingHost}>{savingHost ? "Saving…" : "Save host"}</button></div>
+          </form>
+        </section>
+      </div>}
     </div>
   );
 }
