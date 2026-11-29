@@ -7,11 +7,13 @@ import (
 	"io"
 	"net"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"sync"
 	"time"
 
+	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 	"golang.org/x/crypto/ssh/knownhosts"
@@ -310,4 +312,59 @@ func (s *Session) finish() {
 			_ = s.agentConn.Close()
 		}
 	})
+}
+
+// ListFiles opens a short-lived, host-key-verified SFTP connection and lists a remote directory.
+func (m *Manager) ListFiles(ctx context.Context, host HostConfig, remotePath string) ([]FileEntry, string, error) {
+	cleanPath, err := NormalizeRemotePath(remotePath)
+	if err != nil {
+		return nil, "", err
+	}
+	callback, err := m.hostKeyCallback()
+	if err != nil {
+		return nil, "", err
+	}
+	auth, agentConn, err := sshAuth(host)
+	if err != nil {
+		return nil, "", err
+	}
+	address := net.JoinHostPort(host.Hostname, strconv.Itoa(host.Port))
+	conn, err := (&net.Dialer{Timeout: m.timeout}).DialContext(ctx, "tcp", address)
+	if err != nil {
+		if agentConn != nil {
+			_ = agentConn.Close()
+		}
+		return nil, "", fmt.Errorf("SSH connection failed: %w", err)
+	}
+	config := &ssh.ClientConfig{User: host.Username, Auth: []ssh.AuthMethod{auth}, HostKeyCallback: callback, Timeout: m.timeout}
+	sshConn, channels, requests, err := ssh.NewClientConn(conn, address, config)
+	if err != nil {
+		_ = conn.Close()
+		if agentConn != nil {
+			_ = agentConn.Close()
+		}
+		return nil, "", fmt.Errorf("SSH handshake failed: %w", err)
+	}
+	client := ssh.NewClient(sshConn, channels, requests)
+	defer client.Close()
+	if agentConn != nil {
+		defer agentConn.Close()
+	}
+	sftpClient, err := sftp.NewClient(client)
+	if err != nil {
+		return nil, "", fmt.Errorf("could not open SFTP subsystem: %w", err)
+	}
+	defer sftpClient.Close()
+	entries, err := sftpClient.ReadDir(cleanPath)
+	if err != nil {
+		return nil, "", fmt.Errorf("could not list remote directory: %w", err)
+	}
+	result := make([]FileEntry, 0, len(entries))
+	for _, entry := range entries {
+		if entry.Name() == "." || entry.Name() == ".." {
+			continue
+		}
+		result = append(result, FileEntry{Name: entry.Name(), Path: path.Join(cleanPath, entry.Name()), IsDir: entry.IsDir(), Size: entry.Size(), ModifiedAt: entry.ModTime().UTC()})
+	}
+	return result, cleanPath, nil
 }

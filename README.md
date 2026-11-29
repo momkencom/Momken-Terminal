@@ -48,3 +48,7 @@ Before connecting to a host, verify its SSH host key out-of-band and add it to t
 4. Set `SSH_KNOWN_HOSTS` in the API environment if using a different file path.
 
 Password and unencrypted private-key authentication are supported. SSH agent authentication is supported when the API process has a valid `SSH_AUTH_SOCK`. Encrypted private keys need to be unlocked before use. Host-key verification is strict; unknown or changed keys are rejected.
+
+### Remote file browser (SFTP)
+
+The Files workspace lists directories over a short-lived SSH/SFTP connection using the same saved host credentials and strict `known_hosts` verification as the terminal. The API endpoint is `GET /api/v1/hosts/{id}/files?path=.` and returns the canonical remote path plus directory entries. Remote paths are normalized as POSIX paths and NUL bytes are rejected. The browser does not bypass remote account permissions; the SSH user can only access files permitted by the remote server. Add the expected host key to the configured `SSH_KNOWN_HOSTS` file before connecting.

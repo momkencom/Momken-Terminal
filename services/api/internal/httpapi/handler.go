@@ -34,6 +34,7 @@ func NewWithDB(db *sql.DB, encryptionKey []byte, userEmail string) http.Handler 
 	if db != nil {
 		mux.HandleFunc("GET /api/v1/hosts", h.listHosts)
 		mux.HandleFunc("POST /api/v1/hosts", h.createHost)
+		mux.HandleFunc("GET /api/v1/hosts/{id}/files", h.listRemoteFiles)
 		mux.HandleFunc("POST /api/v1/terminal/sessions", h.createTerminalSession)
 		mux.HandleFunc("GET /api/v1/terminal/sessions/{id}/stream", h.terminalStream)
 		mux.HandleFunc("POST /api/v1/terminal/sessions/{id}/input", h.terminalInput)
@@ -399,4 +400,39 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(value)
+}
+
+func (h *Handler) listRemoteFiles(w http.ResponseWriter, r *http.Request) {
+	userID, err := h.localUserID(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "local user is not initialized")
+		return
+	}
+	var host terminal.HostConfig
+	var encrypted []byte
+	err = h.db.QueryRowContext(r.Context(), `SELECT hostname, port, username, auth_type, credential_ciphertext FROM hosts WHERE id = $1 AND user_id = $2`, r.PathValue("id"), userID).Scan(&host.Hostname, &host.Port, &host.Username, &host.AuthType, &encrypted)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeError(w, http.StatusNotFound, "host not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not load SSH host")
+		return
+	}
+	if len(encrypted) > 0 {
+		host.Credential, err = secretbox.Decrypt(h.encryptionKey, string(encrypted))
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "stored SSH credential could not be decrypted")
+			return
+		}
+	} else if host.AuthType != "agent" {
+		writeError(w, http.StatusUnprocessableEntity, "SSH credentials are missing for this host")
+		return
+	}
+	entries, cleanPath, err := h.sessions.ListFiles(r.Context(), host, r.URL.Query().Get("path"))
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"path": cleanPath, "entries": entries})
 }
