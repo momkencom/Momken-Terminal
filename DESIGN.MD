@@ -173,7 +173,10 @@ Precise, calm, compact and dependable. Operational density is welcome when hiera
 - Typography: IBM Plex Sans Arabic as the primary family with suitable sans fallbacks; monospace for hostnames, commands, keys, hashes and terminal output.
 - Direction: locale-aware RTL for Arabic and LTR for English.
 - Density: compact operator UI; controls generally 32–36px, cards around 12px radius, subtle borders and restrained elevation.
-- Responsive: desktop navigation can collapse; mobile navigation uses an appropriate sheet; dense tables scroll horizontally; forms collapse to one column.
+- Responsive: design from a 360px phone viewport upward. Desktop uses a collapsible sidebar; phones use a fixed, safe-area-aware bottom navigation for Overview, Devices, Terminal and Files, while secondary destinations remain available from the navigation drawer.
+- Dashboard layout: metric cards use a two-column grid on phones and expand to four columns on wide screens. Recent devices render as compact, touch-friendly list rows on phones and as a data table on larger screens. Use horizontal scrolling only for genuinely dense data tables, not as the default mobile layout.
+- Content width and spacing: keep the main workspace fluid with a readable maximum width; use compact 12–16px mobile gutters and progressively wider desktop gutters. Reserve bottom padding for fixed mobile navigation.
+- Touch and motion: interactive targets should be comfortable for touch, active navigation must be visible without hover, and transitions should remain subtle and respect reduced-motion preferences.
 
 ### Semantic color roles
 
@@ -183,7 +186,8 @@ Use semantic tokens (`background`, `foreground`, `card`, `primary`, `secondary`,
 
 - Navigation: shared Sidebar primitives and clear active states.
 - Actions: Button variants (`default`, `secondary`, `outline`, `ghost`, `destructive`) with consistent icon placement.
-- Data: Card, Table, Badge, Skeleton, ScrollArea and Empty.
+- Data: Card, Table, Badge, Skeleton, ScrollArea and Empty. Dashboard KPI cards share the same icon tile, label, tabular value and supporting-detail hierarchy.
+- Device status: saved SSH connection metadata is shown as “Saved”, not “Online”. Only outbound Agent devices may show live Online/Offline state, based on the latest API-reported agent state. Always pair status color with text.
 - Forms: FieldGroup, Field, FieldLabel, FieldDescription, FieldError, Input, Select and Textarea.
 - Overlays: Dialog, Sheet, DropdownMenu, Popover and Tooltip; dialogs require a title and description.
 - Feedback: shared Sonner toaster with success, info, warning and error semantics.

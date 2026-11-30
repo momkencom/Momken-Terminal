@@ -42,6 +42,7 @@ import { getDashboardSummary } from "@/lib/dashboard-summary";
 import { MonitoringHistoryCharts } from "@/components/monitoring-history-charts";
 import { filterMonitoringRows } from "@/lib/monitoring-filters";
 import { resolveMonitorHostID } from "@/lib/monitoring-selection";
+import { getHostStatus } from "@/lib/host-status";
 
 type Host = {
   id: string;
@@ -285,35 +286,39 @@ export function InfrastructureDashboard({
   ];
 
   return (
-    <div className="space-y-6" dir={ar ? "rtl" : "ltr"}>
-      <section className="flex flex-col justify-between gap-4 border-b pb-5 sm:flex-row sm:items-end">
-        <div className="space-y-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="outline" className="gap-1.5"><Activity className="size-3" />{ar ? "البنية التحتية" : "Infrastructure"}</Badge>
-            <span className="text-xs text-muted-foreground">Momken Terminal / {ar ? "نظرة عامة" : "Overview"}</span>
-            <Badge variant={online ? "secondary" : "destructive"} className="gap-1.5">{online ? <Wifi className="size-3"/> : <WifiOff className="size-3"/>}{online ? (ar ? "واجهة API متصلة" : "API connected") : (ar ? "واجهة API غير متاحة" : "API unavailable")}</Badge>
-            <Badge variant={eventsConnected ? "secondary" : "outline"}>{eventsConnected ? (ar ? "إشعارات لحظية متصلة" : "Live events connected") : (ar ? "إعادة اتصال الإشعارات…" : "Reconnecting events…")}</Badge>
-          </div>
-          <h2 className="text-2xl font-semibold tracking-tight sm:text-3xl">{ar ? "نظرة عامة على البنية التحتية" : "Infrastructure overview"}</h2>
-          <p className="max-w-2xl text-sm text-muted-foreground">{ar ? "إدارة الخوادم والاتصالات والعمليات والمهام ومراقبة موارد النظام من مكان واحد." : "Manage servers, connections, processes, jobs and system health from one place."}</p>
+    <div className="space-y-5 sm:space-y-6" dir={ar ? "rtl" : "ltr"}>
+      <section className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant="outline" className="gap-1.5">
+            <Activity className="size-3" />
+            {ar ? "البنية التحتية" : "Infrastructure"}
+          </Badge>
+          <Badge variant={online ? "secondary" : "destructive"} className="gap-1.5">
+            {online ? <Wifi className="size-3" /> : <WifiOff className="size-3" />}
+            {online ? (ar ? "واجهة API متصلة" : "API connected") : (ar ? "واجهة API غير متاحة" : "API unavailable")}
+          </Badge>
+          <Badge variant={eventsConnected ? "secondary" : "outline"}>
+            {eventsConnected ? (ar ? "التحديثات اللحظية متصلة" : "Live updates connected") : (ar ? "جارٍ الاتصال بالتحديثات" : "Connecting live updates")}
+          </Badge>
         </div>
-        <div className="flex shrink-0 flex-wrap gap-2">
-          <Button variant="outline" onClick={() => onNavigate("terminal")}><TerminalSquare data-icon="inline-start" />{ar ? "فتح الطرفية" : "Open terminal"}</Button>
-          <Button onClick={onAddHost}><Plus data-icon="inline-start" />{ar ? "إضافة خادم" : "Add server"}</Button>
-        </div>
+        {lastUpdated && (
+          <span className="text-[11px] text-muted-foreground">
+            {ar ? "آخر تحديث للموارد" : "Last resource update"} · {lastUpdated}
+          </span>
+        )}
       </section>
 
-      <section aria-label={ar ? "مؤشرات مساحة العمل" : "Workspace metrics"} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <section aria-label={ar ? "مؤشرات مساحة العمل" : "Workspace metrics"} className="grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4">
         {metrics.map((metric) => {
           const Icon = metric.icon;
           return (
-            <Card key={metric.label} className="gap-3 py-4 shadow-none">
+            <Card key={metric.label} className="gap-3 py-3 shadow-none sm:py-4">
               <CardHeader className="flex-row items-center justify-between gap-2 px-4">
                 <CardDescription>{metric.label}</CardDescription>
                 <span className={`grid size-9 place-items-center rounded-xl ${metric.tone}`}><Icon className="size-4" /></span>
               </CardHeader>
               <CardContent className="px-4">
-                <div className="text-3xl font-semibold tracking-tight tabular-nums">
+                <div className="text-2xl font-semibold tracking-tight tabular-nums sm:text-3xl">
                   {loading ? <Skeleton className="h-9 w-16" /> : metric.value}
                 </div>
                 <p className="mt-1 text-xs text-muted-foreground">{metric.detail}</p>
@@ -345,23 +350,51 @@ export function InfrastructureDashboard({
                 <Button size="sm" onClick={onAddHost}><Plus data-icon="inline-start" />{ar ? "إضافة خادم" : "Add server"}</Button>
               </div>
             ) : (
-              <div className="overflow-x-auto">
+              <>
+              <div className="divide-y px-4 md:hidden">
+                {hosts.slice(0, 5).map((host) => {
+                  const agent = host.connection_type === "agent";
+                  const status = getHostStatus(host);
+                  return (
+                    <div key={host.id} className="flex items-center gap-3 py-3.5">
+                      <span className="grid size-10 shrink-0 place-items-center rounded-xl border bg-muted/40">
+                        {agent ? <Cloud className="size-4 text-muted-foreground" /> : <Server className="size-4 text-muted-foreground" />}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-semibold">{host.name}</span>
+                        <span className="mt-0.5 block truncate font-mono text-[10px] text-muted-foreground">
+                          {agent ? "Outbound Agent" : `${host.hostname}:${host.port}`}
+                        </span>
+                      </span>
+                      <span className="flex shrink-0 flex-col items-end gap-1">
+                        <Badge variant={status === "online" ? "secondary" : "outline"} className="gap-1 text-[10px]">
+                          {status !== "saved" && <span className={`size-1.5 rounded-full ${status === "online" ? "bg-emerald-500" : "bg-amber-500"}`} />}
+                          {status === "online" ? (ar ? "متصل" : "Online") : status === "offline" ? (ar ? "غير متصل" : "Offline") : (ar ? "محفوظ" : "Saved")}
+                        </Badge>
+                        <span className="text-[10px] text-muted-foreground">{agent ? "Agent" : "SSH"}</span>
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="hidden overflow-x-auto md:block">
                 <Table>
                   <TableHeader><TableRow className="bg-muted/30 hover:bg-muted/30"><TableHead className="ps-5">{ar ? "الجهاز" : "Device"}</TableHead><TableHead>{ar ? "الاتصال" : "Connection"}</TableHead><TableHead>{ar ? "الحالة" : "Status"}</TableHead><TableHead className="pe-5">{ar ? "المستخدم" : "User"}</TableHead></TableRow></TableHeader>
                   <TableBody>
                     {hosts.slice(0, 5).map((host) => {
                       const agent = host.connection_type === "agent";
-                      const connected = !agent || host.agent_online;
+                      const status = getHostStatus(host);
                       return <TableRow key={host.id}>
                         <TableCell className="ps-5"><div className="flex min-w-40 items-center gap-3"><span className="grid size-8 shrink-0 place-items-center rounded-lg border bg-muted/40">{agent ? <Cloud className="size-4 text-muted-foreground" /> : <Server className="size-4 text-muted-foreground" />}</span><span className="min-w-0"><span className="block truncate text-sm font-medium">{host.name}</span><span className="block truncate font-mono text-[11px] text-muted-foreground">{agent ? "Outbound Agent" : `${host.hostname}:${host.port}`}</span></span></div></TableCell>
                         <TableCell><Badge variant="outline">{agent ? "Agent" : "SSH"}</Badge></TableCell>
-                        <TableCell><Badge variant={connected ? "secondary" : "outline"} className="gap-1"><span className={`size-1.5 rounded-full ${connected ? "bg-emerald-500" : "bg-amber-500"}`} />{connected ? (ar ? "متصل" : "Connected") : (ar ? "غير متصل" : "Offline")}</Badge></TableCell>
+                        <TableCell><Badge variant={status === "online" ? "secondary" : "outline"} className="gap-1">{status !== "saved" && <span className={`size-1.5 rounded-full ${status === "online" ? "bg-emerald-500" : "bg-amber-500"}`} />}{status === "online" ? (ar ? "متصل" : "Online") : status === "offline" ? (ar ? "غير متصل" : "Offline") : (ar ? "محفوظ" : "Saved")}</Badge></TableCell>
                         <TableCell className="pe-5 text-sm text-muted-foreground">{host.username}</TableCell>
                       </TableRow>;
                     })}
                   </TableBody>
                 </Table>
               </div>
+              </>
             )}
           </CardContent>
         </Card>

@@ -6,13 +6,13 @@
 @custom-variant dark (&:is(.dark *));
 
 :root {
-  --background: oklch(0.985 0.004 255);
+  --background: oklch(0.978 0.005 255);
   --foreground: oklch(0.19 0.025 258);
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.19 0.025 258);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.19 0.025 258);
-  --primary: oklch(0.55 0.19 263);
+  --primary: oklch(0.53 0.19 263);
   --primary-foreground: oklch(0.99 0 0);
   --secondary: oklch(0.955 0.012 255);
   --secondary-foreground: oklch(0.27 0.035 258);
@@ -21,7 +21,7 @@
   --accent: oklch(0.94 0.025 263);
   --accent-foreground: oklch(0.31 0.08 263);
   --destructive: oklch(0.58 0.22 27);
-  --border: oklch(0.91 0.012 255);
+  --border: oklch(0.9 0.012 255);
   --input: oklch(0.91 0.012 255);
   --ring: oklch(0.65 0.16 263);
   --chart-1: oklch(0.62 0.19 263);
@@ -30,13 +30,13 @@
   --chart-4: oklch(0.65 0.16 310);
   --chart-5: oklch(0.62 0.16 25);
   --radius: 0.7rem;
-  --sidebar: oklch(0.19 0.035 258);
-  --sidebar-foreground: oklch(0.94 0.008 255);
-  --sidebar-primary: oklch(0.72 0.14 263);
-  --sidebar-primary-foreground: oklch(0.16 0.025 258);
-  --sidebar-accent: oklch(0.27 0.035 258);
-  --sidebar-accent-foreground: oklch(0.98 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar: oklch(0.992 0.003 255);
+  --sidebar-foreground: oklch(0.22 0.025 258);
+  --sidebar-primary: oklch(0.53 0.19 263);
+  --sidebar-primary-foreground: oklch(0.99 0 0);
+  --sidebar-accent: oklch(0.95 0.012 255);
+  --sidebar-accent-foreground: oklch(0.22 0.025 258);
+  --sidebar-border: oklch(0.9 0.012 255);
   --sidebar-ring: oklch(0.65 0.16 263);
   --font-sans: "IBM Plex Sans Arabic", "Inter", ui-sans-serif, system-ui, sans-serif;
 }
@@ -121,7 +121,7 @@
 @layer base {
   * { @apply border-border outline-ring/50; }
   html { @apply font-sans; }
-  body { @apply min-h-svh bg-background text-foreground antialiased; }
+  body { @apply min-h-svh bg-background text-foreground antialiased; font-feature-settings: "ss01" on, "cv11" on; }
   button, input, textarea, select { font: inherit; }
 }
 

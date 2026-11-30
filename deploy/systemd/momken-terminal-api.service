@@ -1,0 +1,18 @@
+[Unit]
+Description=Momken Terminal Development API
+After=network.target
+RequiresMountsFor=/home/barakanid/momken_projects/momken-terminal
+[Service]
+Type=simple
+WorkingDirectory=/home/barakanid/momken_projects/momken-terminal/services/api
+EnvironmentFile=/home/barakanid/momken_projects/momken-terminal/.env
+Environment=API_ADDR=127.0.0.1:8081
+Environment=HOME=/home/barakanid
+ExecStartPre=/home/barakanid/momken_projects/momken-terminal/deploy/scripts/db-migrate.sh /bin/true
+ExecStart=/home/barakanid/.local/go1.27.4/bin/go run ./cmd/api
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+[Install]
+WantedBy=default.target

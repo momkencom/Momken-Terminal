@@ -617,18 +617,18 @@ export default function Home() {
   return (
     <div
       dir={isRTL ? "rtl" : "ltr"}
-      className="min-h-svh bg-background text-foreground"
+      className="min-h-svh bg-background text-foreground selection:bg-primary/15"
     >
       <SidebarProvider defaultOpen>
         <Sidebar
           side={isRTL ? "right" : "left"}
-          variant="inset"
+          variant="sidebar"
           collapsible="icon"
           dir={isRTL ? "rtl" : "ltr"}
         >
-          <SidebarHeader className="gap-4 p-4">
+          <SidebarHeader className="gap-5 p-5">
             <div className="flex items-center gap-2.5 px-1">
-              <div className="grid size-9 place-items-center rounded-xl bg-primary text-primary-foreground shadow-sm">
+              <div className="grid size-10 place-items-center rounded-2xl bg-primary text-primary-foreground shadow-sm">
                 <TerminalSquare className="size-5" />
               </div>
               <div className="min-w-0 flex-1 group-data-[collapsible=icon]:hidden">
@@ -736,8 +736,8 @@ export default function Home() {
           </SidebarFooter>
         </Sidebar>
 
-        <SidebarInset className="min-h-svh bg-muted/30">
-          <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-3 border-b bg-background/90 px-3 backdrop-blur-md md:px-6">
+        <SidebarInset className="min-h-svh min-w-0 bg-muted/25">
+          <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-2 border-b bg-background/90 px-3 backdrop-blur-xl sm:px-5 lg:px-7">
             <div className="flex min-w-0 items-center gap-3">
               <SidebarTrigger />
               <Separator orientation="vertical" className="h-5" />
@@ -828,58 +828,56 @@ export default function Home() {
             </div>
           </header>
 
-          <main className="mx-auto flex w-full max-w-[1600px] flex-1 flex-col gap-5 p-4 md:gap-6 md:p-6 lg:p-8">
-            <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-              <div className="space-y-1.5">
-                <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                  <span className="size-2 rounded-full bg-emerald-500" />
-                  {t.local}
-                  <Badge
-                    variant={apiOnline ? "secondary" : "outline"}
-                    className="font-normal"
-                  >
+          <main className="mx-auto flex w-full max-w-[1680px] flex-1 flex-col gap-5 px-3 py-5 pb-28 sm:gap-6 sm:px-5 sm:py-6 md:pb-8 lg:px-8 lg:py-8">
+            <section className="flex flex-col justify-between gap-4 rounded-2xl border bg-card p-4 shadow-sm shadow-foreground/[0.025] sm:p-5 lg:flex-row lg:items-end lg:p-6">
+              <div className="min-w-0 space-y-2.5">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                  <span className={`size-2 rounded-full ${apiOnline ? "bg-emerald-500" : "bg-amber-500"}`} />
+                  <span>{t.local}</span>
+                  <Badge variant={apiOnline ? "secondary" : "outline"} className="font-normal">
                     {apiOnline ? t.online : t.offline}
                   </Badge>
+                  <span className="text-border">/</span>
+                  <span>Momken Terminal</span>
                 </div>
-                <h1 className="text-2xl font-bold tracking-tight md:text-3xl">
+                <h1 className="text-2xl font-bold tracking-tight sm:text-3xl lg:text-[2rem]">
                   {currentTitle}
                 </h1>
-                <p className="text-sm text-muted-foreground">{currentTitle}</p>
+                <p className="max-w-2xl text-sm leading-6 text-muted-foreground">
+                  {section === "overview" ? t.subtitle : section === "hosts" ? t.hostDescription : currentTitle}
+                </p>
               </div>
-              <div className="flex gap-2">
+              <div className="flex w-full flex-wrap gap-2 lg:w-auto lg:shrink-0">
+                {section === "overview" && (
+                  <>
+                    <Button variant="outline" className="min-h-10 flex-1 sm:flex-none" onClick={() => navigate("terminal")}>
+                      <TerminalSquare data-icon="inline-start" />
+                      {t.connect}
+                    </Button>
+                    <Button className="min-h-10 flex-1 sm:flex-none" onClick={() => { setHostError(""); setShowAddHost(true); }}>
+                      <Plus data-icon="inline-start" />
+                      {t.addHost}
+                    </Button>
+                  </>
+                )}
                 {section === "hosts" && (
                   <>
-                    <Button
-                      variant="outline"
-                      onClick={() => void exportSSHConfig()}
-                    >
+                    <Button variant="outline" className="min-h-10 flex-1 sm:flex-none" onClick={() => void exportSSHConfig()}>
                       <ArrowDownUp data-icon="inline-start" />
                       {t.exportConfig}
                     </Button>
-                    <Button
-                      variant="outline"
-                      onClick={() => {
-                        setSSHConfigText("");
-                        setParsedSSHConfig([]);
-                        setShowSSHConfig(true);
-                      }}
-                    >
+                    <Button variant="outline" className="min-h-10 flex-1 sm:flex-none" onClick={() => { setSSHConfigText(""); setParsedSSHConfig([]); setShowSSHConfig(true); }}>
                       <ArrowDownUp data-icon="inline-start" />
                       {t.import}
                     </Button>
-                    <Button
-                      onClick={() => {
-                        setHostError("");
-                        setShowAddHost(true);
-                      }}
-                    >
+                    <Button className="min-h-10 flex-1 sm:flex-none" onClick={() => { setHostError(""); setShowAddHost(true); }}>
                       <Plus data-icon="inline-start" />
                       {t.addHost}
                     </Button>
                   </>
                 )}
               </div>
-            </div>
+            </section>
 
             {section === "overview" ? (
               <InfrastructureDashboard
@@ -973,6 +971,32 @@ export default function Home() {
             </footer>
           </main>
         </SidebarInset>
+        <nav
+          aria-label={locale === "ar" ? "التنقل الرئيسي" : "Primary navigation"}
+          className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-4 gap-1 border-t bg-background/95 px-2 pt-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)] shadow-[0_-8px_28px_-18px_oklch(0.2_0.02_260/25%)] backdrop-blur-xl md:hidden"
+        >
+          {([
+            { id: "overview" as const, icon: Activity, label: t.overview },
+            { id: "hosts" as const, icon: Server, label: t.hosts },
+            { id: "terminal" as const, icon: TerminalSquare, label: t.terminal },
+            { id: "files" as const, icon: Folder, label: t.files },
+          ]).map((item) => {
+            const Icon = item.icon;
+            const active = section === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-current={active ? "page" : undefined}
+                onClick={() => navigate(item.id)}
+                className={`flex min-h-14 flex-col items-center justify-center gap-1 rounded-xl text-[10px] font-semibold transition-colors ${active ? "bg-primary/10 text-primary" : "text-muted-foreground hover:bg-muted"}`}
+              >
+                <Icon className="size-5" strokeWidth={active ? 2.4 : 1.9} />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
       </SidebarProvider>
 
       <Dialog open={showSSHConfig} onOpenChange={setShowSSHConfig}>

@@ -1,0 +1,17 @@
+[Unit]
+Description=Momken Terminal Development Web
+After=network.target momken-terminal-api.service
+Requires=momken-terminal-api.service
+[Service]
+Type=simple
+WorkingDirectory=/home/barakanid/momken_projects/momken-terminal/apps/web
+EnvironmentFile=/home/barakanid/momken_projects/momken-terminal/.env
+Environment=NODE_ENV=development
+Environment=API_INTERNAL_URL=http://127.0.0.1:8081
+ExecStart=/usr/bin/npm run dev -- --hostname 127.0.0.1 --port 3000
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+[Install]
+WantedBy=default.target

@@ -1,6 +1,7 @@
 .env
 .env.*
 !.env.example
+!.env.*.example
 node_modules/
 .next/
 out/
@@ -15,3 +16,12 @@ coverage/
 deploy/bin/
 
 *.tsbuildinfo
+
+# Environment-specific secrets
+.env.production
+.env.development
+
+# Local safety backups must never enter Git
+.momken-backups/
+*.bak
+*.bak-*

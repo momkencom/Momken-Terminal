@@ -1,0 +1,86 @@
+name: momken-terminal-production
+services:
+  db:
+    image: postgres:17-alpine
+    container_name: momken-terminal-production-postgres
+    restart: unless-stopped
+    env_file:
+      - ../../.env.production
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
+    volumes:
+      - production_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  api:
+    build:
+      context: ../..
+      dockerfile: services/api/Dockerfile
+    image: momken-terminal-api:production
+    container_name: momken-terminal-production-api
+    restart: unless-stopped
+    env_file:
+      - ../../.env.production
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}?sslmode=disable
+      API_ADDR: 0.0.0.0:8081
+      HOME: /home/app
+      SSH_KNOWN_HOSTS: /home/app/.ssh/known_hosts
+      EPHEMERAL_DOWNLOAD_DIR: /var/lib/momken-terminal/ephemeral-downloads
+      MOMKEN_HEALTH_ANDROID_PROJECT: /workspace/momken-health/android
+      ANDROID_CLI_PATH: /usr/local/bin/android
+      ANDROID_HOME: /home/app/Android/Sdk
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - /home/barakanid/.ssh/known_hosts:/home/app/.ssh/known_hosts:ro
+      - /home/barakanid/.local/bin/android:/usr/local/bin/android:ro
+      - /home/barakanid/Android/Sdk:/home/app/Android/Sdk:ro
+      - /home/barakanid/.gradle:/home/app/.gradle
+      - /home/barakanid/momken_projects/momken-health/android:/workspace/momken-health/android:ro
+      - preview_artifacts:/workspace/momken-health/artifacts/compose-previews
+      - ephemeral_downloads:/var/lib/momken-terminal/ephemeral-downloads
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8081/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+  web:
+    build:
+      context: ../../apps/web
+      dockerfile: Dockerfile
+      args:
+        API_INTERNAL_URL: http://api:8081
+    image: momken-terminal-web:production
+    container_name: momken-terminal-production-web
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      API_INTERNAL_URL: http://api:8081
+      HOSTNAME: 0.0.0.0
+      PORT: "3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3001:3000"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+volumes:
+  production_pgdata:
+    name: momken-terminal-production-pgdata
+  preview_artifacts:
+    name: momken-terminal-production-preview-artifacts
+  ephemeral_downloads:
+    name: momken-terminal-production-ephemeral-downloads
