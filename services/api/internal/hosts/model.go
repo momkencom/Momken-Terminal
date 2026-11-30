@@ -69,4 +69,6 @@ type Host struct {
 	Notes                     string   `json:"notes"`
 	CreatedAt                 string   `json:"created_at"`
 	TrustedHostKeyFingerprint string   `json:"trusted_host_key_fingerprint,omitempty"`
+	ConnectionType            string   `json:"connection_type"`
+	AgentOnline               bool     `json:"agent_online"`
 }

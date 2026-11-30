@@ -72,6 +72,20 @@ func (m *Manager) ReadTextFile(ctx context.Context, host HostConfig, remotePath 
 		return nil, "", err
 	}
 	defer closeFn()
+	return readTextFileOnSFTP(client, clean)
+}
+
+// ReadTextFileWithinRoots validates and reads through the same SFTP session.
+func (m *Manager) ReadTextFileWithinRoots(ctx context.Context, host HostConfig, remotePath string, allowedRoots []string) ([]byte, string, error) {
+	client, closeFn, clean, err := m.openAllowedSFTP(ctx, host, remotePath, allowedRoots)
+	if err != nil {
+		return nil, "", err
+	}
+	defer closeFn()
+	return readTextFileOnSFTP(client, clean)
+}
+
+func readTextFileOnSFTP(client *sftp.Client, clean string) ([]byte, string, error) {
 	data, err := readEditable(client, clean)
 	if err != nil {
 		return nil, "", err
@@ -98,6 +112,26 @@ func (m *Manager) SaveTextFile(ctx context.Context, host HostConfig, remotePath,
 		return "", "", err
 	}
 	defer closeFn()
+	return saveTextFileOnSFTP(client, clean, expectedHash, data)
+}
+
+// SaveTextFileWithinRoots validates and writes through the same SFTP session.
+func (m *Manager) SaveTextFileWithinRoots(ctx context.Context, host HostConfig, remotePath, expectedHash string, data []byte, allowedRoots []string) (string, string, error) {
+	client, closeFn, clean, err := m.openAllowedSFTP(ctx, host, remotePath, allowedRoots)
+	if err != nil {
+		return "", "", err
+	}
+	defer closeFn()
+	return saveTextFileOnSFTP(client, clean, expectedHash, data)
+}
+
+func saveTextFileOnSFTP(client *sftp.Client, clean, expectedHash string, data []byte) (string, string, error) {
+	if err := ValidateEditableText(data); err != nil {
+		return "", "", err
+	}
+	if len(expectedHash) != 64 {
+		return "", "", errors.New("a valid file version is required")
+	}
 	current, err := readEditable(client, clean)
 	if err != nil {
 		return "", "", err

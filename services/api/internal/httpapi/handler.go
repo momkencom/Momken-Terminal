@@ -14,6 +14,7 @@ import (
 	"os"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/hosts"
@@ -25,28 +26,59 @@ import (
 )
 
 type Handler struct {
-	db              *sql.DB
-	encryptionKey   []byte
-	userEmail       string
-	mcpAdminKey     string
-	mcpPublicOrigin string
-	sessions        *terminal.Manager
+	db               *sql.DB
+	encryptionKey    []byte
+	userEmail        string
+	mcpAdminKey      string
+	mcpPublicOrigin  string
+	sessions         *terminal.Manager
+	mcpSessionMu     sync.Mutex
+	mcpSessionOwners map[string]string
+	mcpJobMu         sync.Mutex
+	mcpJobs          map[string]*mcpJob
 }
 
 func New() http.Handler { return NewWithDB(nil, nil, "") }
 
 func NewWithDB(db *sql.DB, encryptionKey []byte, userEmail string) http.Handler {
-	h := &Handler{db: db, encryptionKey: encryptionKey, userEmail: userEmail, mcpAdminKey: os.Getenv("MCP_ADMIN_KEY"), mcpPublicOrigin: strings.TrimRight(os.Getenv("MCP_PUBLIC_ORIGIN"), "/"), sessions: terminal.NewManager(os.Getenv("SSH_KNOWN_HOSTS"))}
+	h := &Handler{db: db, encryptionKey: encryptionKey, userEmail: userEmail, mcpAdminKey: os.Getenv("MCP_ADMIN_KEY"), mcpPublicOrigin: strings.TrimRight(os.Getenv("MCP_PUBLIC_ORIGIN"), "/"), sessions: terminal.NewManager(os.Getenv("SSH_KNOWN_HOSTS")), mcpSessionOwners: make(map[string]string), mcpJobs: make(map[string]*mcpJob)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", h.health)
+	mux.HandleFunc("POST /agent/v1/enroll", h.enrollAgent)
+	mux.HandleFunc("GET /agent/v1/next", h.agentNext)
+	mux.HandleFunc("POST /agent/v1/result", h.agentResult)
+	mux.HandleFunc("POST /agent/v1/terminal/{id}/opened", h.agentTerminalOpened)
+	mux.HandleFunc("GET /agent/v1/terminal/{id}/next", h.agentTerminalNext)
+	mux.HandleFunc("POST /agent/v1/terminal/{id}/output", h.agentTerminalOutput)
+	mux.HandleFunc("POST /agent/v1/terminal/{id}/closed", h.agentTerminalClosed)
+	mux.HandleFunc("GET /.well-known/oauth-authorization-server", h.oauthMetadata)
+	mux.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", h.oauthResourceMetadata)
+	mux.HandleFunc("POST /oauth/register", h.oauthRegister)
+	mux.HandleFunc("GET /oauth/authorize", h.oauthAuthorizeHandler)
+	mux.HandleFunc("POST /oauth/authorize", h.oauthAuthorizeHandler)
+	mux.HandleFunc("POST /oauth/token", h.oauthToken)
+	mux.HandleFunc("POST /api/v1/auth/login", h.login)
+	mux.HandleFunc("POST /api/v1/auth/logout", h.logout)
+	mux.HandleFunc("GET /api/v1/auth/me", h.authMe)
 	mux.HandleFunc("GET /api/v1", h.info)
 	mux.HandleFunc("POST /api/v1/ssh-config/parse", h.parseSSHConfig)
 	if db != nil {
+		mux.HandleFunc("GET /d/{token}", h.redeemEphemeralDownload)
 		mux.HandleFunc("GET /api/v1/hosts", h.listHosts)
+		mux.HandleFunc("GET /api/v1/jobs", h.listWebJobs)
+		mux.HandleFunc("GET /api/v1/events", h.dashboardEvents)
+		mux.HandleFunc("POST /api/v1/jobs", h.startWebJob)
+		mux.HandleFunc("GET /api/v1/jobs/{id}", h.getWebJob)
+		mux.HandleFunc("POST /api/v1/jobs/{id}/stop", h.stopWebJob)
+		mux.HandleFunc("POST /api/v1/agents/enrollments", h.createAgentEnrollment)
+		mux.HandleFunc("DELETE /api/v1/agents/{id}", h.revokeAgent)
 		mux.HandleFunc("GET /api/v1/ssh-config/export", h.exportSSHConfig)
 		mux.HandleFunc("GET /api/v1/mcp/tokens", h.listMCPTokens)
 		mux.HandleFunc("POST /api/v1/mcp/tokens", h.createMCPToken)
 		mux.HandleFunc("DELETE /api/v1/mcp/tokens/{id}", h.revokeMCPToken)
+		mux.HandleFunc("PUT /api/v1/mcp/tokens/{id}/hosts", h.updateMCPTokenHosts)
+		mux.HandleFunc("GET /api/v1/mcp/approvals", h.listMCPApprovals)
+		mux.HandleFunc("POST /api/v1/mcp/approvals/{id}", h.decideMCPApproval)
 		mux.Handle("/mcp", h.mcpEndpoint())
 		mux.HandleFunc("GET /api/v1/keys", h.listSSHKeys)
 		mux.HandleFunc("POST /api/v1/keys", h.createSSHKey)
@@ -57,6 +89,10 @@ func NewWithDB(db *sql.DB, encryptionKey []byte, userEmail string) http.Handler 
 		mux.HandleFunc("PUT /api/v1/hosts/{id}/host-key/trust", h.trustHostKey)
 		mux.HandleFunc("DELETE /api/v1/hosts/{id}/host-key", h.untrustHostKey)
 		mux.HandleFunc("GET /api/v1/hosts/{id}/diagnostics", h.diagnoseHost)
+		mux.HandleFunc("GET /api/v1/hosts/{id}/monitoring", h.hostMonitoring)
+		mux.HandleFunc("GET /api/v1/hosts/{id}/monitoring/history", h.hostMonitoringHistory)
+		mux.HandleFunc("GET /api/v1/hosts/{id}/alerts", h.hostResourceAlerts)
+		mux.HandleFunc("POST /api/v1/hosts/{id}/files/share-link", h.createEphemeralDownload)
 		mux.HandleFunc("GET /api/v1/hosts/{id}/security-events", h.hostSecurityEvents)
 		mux.HandleFunc("GET /api/v1/hosts/{id}/files", h.listRemoteFiles)
 		mux.HandleFunc("POST /api/v1/hosts/{id}/files/upload", h.uploadRemoteFile)
@@ -76,6 +112,16 @@ func NewWithDB(db *sql.DB, encryptionKey []byte, userEmail string) http.Handler 
 		mux.HandleFunc("POST /api/v1/terminal/sessions/{id}/tunnels", h.createSessionTunnel)
 		mux.HandleFunc("DELETE /api/v1/terminal/sessions/{id}/tunnels/{tunnelID}", h.closeSessionTunnel)
 	}
+	if db != nil {
+		if os.Getenv("MONITORING_COLLECTION_ENABLED") == "true" {
+			go h.monitoringCollectorLoop()
+		}
+		go h.ephemeralDownloadCleanupLoop()
+		if err := h.bootstrapAdminPassword(userEmail, os.Getenv("LOCAL_ADMIN_PASSWORD")); err != nil {
+			log.Printf("could not initialize local login password: %v", err)
+		}
+		return securityHeaders(h.webSessionGuard(mux))
+	}
 	return securityHeaders(mux)
 }
 
@@ -86,7 +132,7 @@ func (h *Handler) health(w http.ResponseWriter, _ *http.Request) {
 func (h *Handler) info(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"name": "Momken Terminal API", "version": "0.1.0",
-		"modules": []string{"hosts", "sessions", "files", "keys", "tunnels", "databases", "monitoring", "recordings", "mcp"},
+		"modules": []string{"devices", "terminal", "files", "mcp", "oauth"},
 	})
 }
 
@@ -235,7 +281,7 @@ func (h *Handler) listHosts(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "local user is not initialized")
 		return
 	}
-	rows, err := h.db.QueryContext(r.Context(), `SELECT id::text, name, hostname, port, username, auth_type, COALESCE(ssh_key_id::text, ''), COALESCE(jump_host_id::text, ''), COALESCE(array_to_json(tags)::text, '[]'), notes, created_at::text, COALESCE(trusted_host_key_fingerprint, '') FROM hosts WHERE user_id = $1 ORDER BY name`, userID)
+	rows, err := h.db.QueryContext(r.Context(), `SELECT id::text, name, hostname, port, username, auth_type, COALESCE(ssh_key_id::text, ''), COALESCE(jump_host_id::text, ''), COALESCE(array_to_json(tags)::text, '[]'), notes, created_at::text, COALESCE(trusted_host_key_fingerprint, ''), connection_type, COALESCE(agent_last_seen_at > now()-interval '90 seconds',false) FROM hosts WHERE user_id = $1 ORDER BY name`, userID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not load hosts")
 		return
@@ -244,12 +290,15 @@ func (h *Handler) listHosts(w http.ResponseWriter, r *http.Request) {
 	result := make([]hosts.Host, 0)
 	for rows.Next() {
 		var item hosts.Host
-		var tagsJSON string
-		if err := rows.Scan(&item.ID, &item.Name, &item.Hostname, &item.Port, &item.Username, &item.AuthType, &item.KeyID, &item.JumpHostID, &tagsJSON, &item.Notes, &item.CreatedAt, &item.TrustedHostKeyFingerprint); err != nil {
+		var tagsJSON, connectionType string
+		var agentOnline bool
+		if err := rows.Scan(&item.ID, &item.Name, &item.Hostname, &item.Port, &item.Username, &item.AuthType, &item.KeyID, &item.JumpHostID, &tagsJSON, &item.Notes, &item.CreatedAt, &item.TrustedHostKeyFingerprint, &connectionType, &agentOnline); err != nil {
 			writeError(w, http.StatusInternalServerError, "could not read hosts")
 			return
 		}
 		_ = json.Unmarshal([]byte(tagsJSON), &item.Tags)
+		item.ConnectionType = connectionType
+		item.AgentOnline = agentOnline
 		result = append(result, item)
 	}
 	if err := rows.Err(); err != nil {
@@ -448,16 +497,27 @@ func (h *Handler) createTerminalSession(w http.ResponseWriter, r *http.Request) 
 
 	var sessionID string
 	err = h.db.QueryRowContext(r.Context(), `
-		INSERT INTO terminal_sessions (user_id, host_id, state)
-		VALUES ($1, $2, 'connecting')
+		INSERT INTO terminal_sessions (user_id, host_id, state, cols, rows)
+		VALUES ($1, $2, 'connecting', $3, $4)
 		RETURNING id::text
-	`, userID, input.HostID).Scan(&sessionID)
+	`, userID, input.HostID, size.Cols, size.Rows).Scan(&sessionID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not create terminal session")
 		return
 	}
 
 	_, _ = h.db.ExecContext(r.Context(), `INSERT INTO audit_events (user_id, action, resource_type, resource_id, metadata) VALUES ($1, 'ssh.session.created', 'terminal_session', $2, jsonb_build_object('host_id', $3))`, userID, sessionID, input.HostID)
+	if host.AuthType == "agent" {
+		_, err = h.runAgentTask(r.Context(), input.HostID, userID, "terminal_open", map[string]any{"session_id": sessionID, "cols": size.Cols, "rows": size.Rows}, 15*time.Second)
+		if err != nil {
+			_, _ = h.db.ExecContext(r.Context(), `UPDATE terminal_sessions SET state='failed',ended_at=now() WHERE id=$1`, sessionID)
+			writeError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		_, _ = h.db.ExecContext(r.Context(), `INSERT INTO audit_events(user_id,action,resource_type,resource_id) VALUES($1,'ssh.session.connected','terminal_session',$2)`, userID, sessionID)
+		writeJSON(w, http.StatusCreated, map[string]any{"id": sessionID, "status": "active", "stream_url": "/api/v1/terminal/sessions/" + sessionID + "/stream"})
+		return
+	}
 	active, err := h.sessions.Start(r.Context(), sessionID, host, size)
 	if err != nil {
 		_, _ = h.db.ExecContext(r.Context(), `UPDATE terminal_sessions SET state = 'failed', ended_at = now() WHERE id = $1`, sessionID)
@@ -577,7 +637,12 @@ func (h *Handler) terminalStream(w http.ResponseWriter, r *http.Request) {
 	}
 	active, ok := h.sessions.Get(id)
 	if !ok {
-		writeError(w, http.StatusGone, "terminal session is no longer active")
+		var connectionType, state string
+		if err := h.db.QueryRowContext(r.Context(), `SELECT h.connection_type,s.state FROM terminal_sessions s JOIN hosts h ON h.id=s.host_id WHERE s.id=$1`, id).Scan(&connectionType, &state); err != nil || connectionType != "agent" || state != "active" {
+			writeError(w, http.StatusGone, "terminal session is no longer active")
+			return
+		}
+		h.streamAgentTerminal(w, r, id)
 		return
 	}
 	flusher, ok := w.(http.Flusher)
@@ -618,6 +683,60 @@ func (h *Handler) terminalStream(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (h *Handler) streamAgentTerminal(w http.ResponseWriter, r *http.Request, id string) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeError(w, 500, "streaming is not supported")
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache, no-transform")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(200)
+	_, _ = io.WriteString(w, "retry: 1500\n\n")
+	flusher.Flush()
+	var cursor int64
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-ticker.C:
+			rows, err := h.db.QueryContext(r.Context(), `SELECT id,data FROM agent_terminal_io WHERE session_id=$1 AND direction='output' AND id>$2 ORDER BY id LIMIT 256`, id, cursor)
+			if err != nil {
+				return
+			}
+			for rows.Next() {
+				var seq int64
+				var encoded string
+				if rows.Scan(&seq, &encoded) != nil {
+					rows.Close()
+					return
+				}
+				cursor = seq
+				data, e := base64.StdEncoding.DecodeString(encoded)
+				if e == nil {
+					if writeSSE(w, flusher, map[string]string{"type": "output", "data": string(data)}) != nil {
+						rows.Close()
+						return
+					}
+				}
+			}
+			rows.Close()
+			var state string
+			if h.db.QueryRowContext(r.Context(), `SELECT state FROM terminal_sessions WHERE id=$1`, id).Scan(&state) != nil {
+				return
+			}
+			if state == "closed" || state == "failed" {
+				_ = writeSSE(w, flusher, map[string]string{"type": "exit"})
+				return
+			}
+		}
+	}
+}
+
 func (h *Handler) terminalInput(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if !h.ownsTerminalSession(w, r, id) {
@@ -625,7 +744,26 @@ func (h *Handler) terminalInput(w http.ResponseWriter, r *http.Request) {
 	}
 	active, ok := h.sessions.Get(id)
 	if !ok {
-		writeError(w, http.StatusGone, "terminal session is no longer active")
+		var connectionType, state string
+		if err := h.db.QueryRowContext(r.Context(), "SELECT h.connection_type,s.state FROM terminal_sessions s JOIN hosts h ON h.id=s.host_id WHERE s.id=$1", id).Scan(&connectionType, &state); err != nil || connectionType != "agent" || state != "active" {
+			writeError(w, http.StatusGone, "terminal session is no longer writable")
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 20<<10)
+		var input terminalInput
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil || len(input.Data) > 16<<10 {
+			writeError(w, http.StatusBadRequest, "invalid terminal input")
+			return
+		}
+		_, err := h.db.ExecContext(r.Context(), "INSERT INTO agent_terminal_io(session_id,direction,data) VALUES($1,'input',$2)", id, base64.StdEncoding.EncodeToString([]byte(input.Data)))
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "could not queue terminal input")
+			return
+		}
+		userID, _ := h.localUserID(r.Context())
+		metadata := terminal.InputAuditMetadata([]byte(input.Data))
+		_, _ = h.db.ExecContext(r.Context(), "INSERT INTO audit_events(user_id,action,resource_type,resource_id,metadata) VALUES($1,'ssh.session.input','terminal_session',$2,jsonb_build_object('input_bytes',$3,'transport','agent'))", userID, id, metadata["input_bytes"])
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 20<<10)
@@ -657,7 +795,23 @@ func (h *Handler) terminalResize(w http.ResponseWriter, r *http.Request) {
 	}
 	active, ok := h.sessions.Get(id)
 	if !ok {
-		writeError(w, http.StatusGone, "terminal session is no longer active")
+		var connectionType, state string
+		if err := h.db.QueryRowContext(r.Context(), `SELECT h.connection_type,s.state FROM terminal_sessions s JOIN hosts h ON h.id=s.host_id WHERE s.id=$1`, id).Scan(&connectionType, &state); err != nil || connectionType != "agent" || state != "active" {
+			writeError(w, http.StatusGone, "terminal session is no longer active")
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
+		var size terminal.Dimensions
+		if err := json.NewDecoder(r.Body).Decode(&size); err != nil || size.Validate() != nil {
+			writeError(w, http.StatusBadRequest, "invalid terminal dimensions")
+			return
+		}
+		_, err := h.db.ExecContext(r.Context(), `UPDATE terminal_sessions SET cols=$2,rows=$3 WHERE id=$1`, id, size.Cols, size.Rows)
+		if err != nil {
+			writeError(w, 500, "could not resize terminal session")
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
@@ -682,6 +836,7 @@ func (h *Handler) closeTerminalSession(w http.ResponseWriter, r *http.Request) {
 	}
 	h.sessions.Close(id)
 	h.markTerminalClosed(id)
+	_, _ = h.db.ExecContext(r.Context(), `UPDATE terminal_sessions SET state='closed',ended_at=COALESCE(ended_at,now()) WHERE id=$1`, id)
 	userID, _ := h.localUserID(r.Context())
 	_, _ = h.db.ExecContext(r.Context(), `INSERT INTO audit_events (user_id, action, resource_type, resource_id) VALUES ($1, 'ssh.session.closed', 'terminal_session', $2)`, userID, id)
 	w.WriteHeader(http.StatusNoContent)
@@ -763,9 +918,49 @@ func (h *Handler) ownedSSHHost(w http.ResponseWriter, r *http.Request) (terminal
 	return host, true
 }
 
+func (h *Handler) isAgentHost(ctx context.Context, hostID string) bool {
+	var kind string
+	if err := h.db.QueryRowContext(ctx, `SELECT connection_type FROM hosts WHERE id=$1`, hostID).Scan(&kind); err != nil {
+		return false
+	}
+	return kind == "agent"
+}
+
+func (h *Handler) runAgentFS(ctx context.Context, host terminal.HostConfig, kind string, payload any) (string, error) {
+	userID, err := h.localUserID(ctx)
+	if err != nil {
+		return "", err
+	}
+	return h.runAgentTask(ctx, host.ID, userID, kind, payload, 55*time.Second)
+}
+
+func decodeAgentFSOutput(output string, dst any) error {
+	if strings.TrimSpace(output) == "" {
+		return nil
+	}
+	if err := json.Unmarshal([]byte(output), dst); err != nil {
+		return errors.New("agent returned an invalid filesystem response")
+	}
+	return nil
+}
+
 func (h *Handler) listRemoteFiles(w http.ResponseWriter, r *http.Request) {
 	host, ok := h.ownedSSHHost(w, r)
 	if !ok {
+		return
+	}
+	if h.isAgentHost(r.Context(), host.ID) {
+		output, err := h.runAgentFS(r.Context(), host, "fs_list", map[string]any{"path": r.URL.Query().Get("path")})
+		if err != nil {
+			writeError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		var entries []terminal.FileEntry
+		if err := decodeAgentFSOutput(output, &entries); err != nil {
+			writeError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"path": r.URL.Query().Get("path"), "entries": entries})
 		return
 	}
 	entries, cleanPath, err := h.sessions.ListFiles(r.Context(), host, r.URL.Query().Get("path"))
@@ -793,6 +988,15 @@ func (h *Handler) makeRemoteDirectory(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if h.isAgentHost(r.Context(), host.ID) {
+		_, err := h.runAgentFS(r.Context(), host, "fs_mkdir", map[string]any{"path": input.Path})
+		if err != nil {
+			writeError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if err := h.sessions.MakeDirectory(r.Context(), host, input.Path); err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
@@ -808,6 +1012,15 @@ func (h *Handler) renameRemoteFile(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if h.isAgentHost(r.Context(), host.ID) {
+		_, err := h.runAgentFS(r.Context(), host, "fs_rename", map[string]any{"path": input.OldPath, "to": input.NewPath})
+		if err != nil {
+			writeError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	if err := h.sessions.RenameFile(r.Context(), host, input.OldPath, input.NewPath); err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
@@ -817,6 +1030,15 @@ func (h *Handler) renameRemoteFile(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) deleteRemoteFile(w http.ResponseWriter, r *http.Request) {
 	host, ok := h.ownedSSHHost(w, r)
 	if !ok {
+		return
+	}
+	if h.isAgentHost(r.Context(), host.ID) {
+		_, err := h.runAgentFS(r.Context(), host, "fs_delete", map[string]any{"path": r.URL.Query().Get("path")})
+		if err != nil {
+			writeError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	if err := h.sessions.DeleteFile(r.Context(), host, r.URL.Query().Get("path")); err != nil {
@@ -857,6 +1079,24 @@ func (h *Handler) uploadRemoteFile(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if h.isAgentHost(r.Context(), host.ID) {
+		if header.Size > 6<<20 {
+			writeError(w, http.StatusRequestEntityTooLarge, "Agent upload limit is 6 MiB per file in this release")
+			return
+		}
+		data, readErr := io.ReadAll(io.LimitReader(file, (6<<20)+1))
+		if readErr != nil {
+			writeError(w, http.StatusBadRequest, "could not read uploaded file")
+			return
+		}
+		_, err := h.runAgentFS(r.Context(), host, "fs_upload", map[string]any{"path": target, "content_base64": base64.StdEncoding.EncodeToString(data), "max_bytes": 6 << 20})
+		if err != nil {
+			writeError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		return
+	}
 	if err := h.sessions.UploadFile(r.Context(), host, target, file); err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
@@ -873,6 +1113,32 @@ type saveTextFileInput struct {
 func (h *Handler) readRemoteTextFile(w http.ResponseWriter, r *http.Request) {
 	host, ok := h.ownedSSHHost(w, r)
 	if !ok {
+		return
+	}
+	if h.isAgentHost(r.Context(), host.ID) {
+		output, err := h.runAgentFS(r.Context(), host, "fs_read", map[string]any{"path": r.URL.Query().Get("path"), "max_bytes": 2 << 20})
+		if err != nil {
+			writeError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		var result struct {
+			ContentBase64 string `json:"content_base64"`
+			SHA256        string `json:"sha256"`
+		}
+		if err := decodeAgentFSOutput(output, &result); err != nil {
+			writeError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		data, err := base64.StdEncoding.DecodeString(result.ContentBase64)
+		if err != nil {
+			writeError(w, http.StatusBadGateway, "agent returned invalid file content")
+			return
+		}
+		if err := terminal.ValidateEditableText(data); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"content": string(data), "version": result.SHA256, "max_bytes": terminal.MaxEditableFile})
 		return
 	}
 	data, version, err := h.sessions.ReadTextFile(r.Context(), host, r.URL.Query().Get("path"))
@@ -896,6 +1162,27 @@ func (h *Handler) saveRemoteTextFile(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if h.isAgentHost(r.Context(), host.ID) {
+		output, err := h.runAgentFS(r.Context(), host, "fs_write", map[string]any{"path": input.Path, "content_base64": base64.StdEncoding.EncodeToString([]byte(input.Content)), "expected_sha256": input.Version, "max_bytes": terminal.MaxEditableFile})
+		if err != nil {
+			status := http.StatusBadGateway
+			if strings.Contains(err.Error(), "changed on the device") {
+				status = http.StatusConflict
+			}
+			writeError(w, status, err.Error())
+			return
+		}
+		var result struct {
+			SHA256     string `json:"sha256"`
+			BackupPath string `json:"backup_path"`
+		}
+		if err := decodeAgentFSOutput(output, &result); err != nil {
+			writeError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"version": result.SHA256, "backup": result.BackupPath})
+		return
+	}
 	version, backup, err := h.sessions.SaveTextFile(r.Context(), host, input.Path, input.Version, []byte(input.Content))
 	if err != nil {
 		status := http.StatusBadGateway
@@ -911,6 +1198,32 @@ func (h *Handler) saveRemoteTextFile(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) downloadRemoteFile(w http.ResponseWriter, r *http.Request) {
 	host, ok := h.ownedSSHHost(w, r)
 	if !ok {
+		return
+	}
+	if h.isAgentHost(r.Context(), host.ID) {
+		output, err := h.runAgentFS(r.Context(), host, "fs_download", map[string]any{"path": r.URL.Query().Get("path"), "max_bytes": 6 << 20})
+		if err != nil {
+			writeError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		var result struct {
+			ContentBase64 string `json:"content_base64"`
+		}
+		if err := decodeAgentFSOutput(output, &result); err != nil {
+			writeError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		data, err := base64.StdEncoding.DecodeString(result.ContentBase64)
+		if err != nil {
+			writeError(w, http.StatusBadGateway, "agent returned invalid file content")
+			return
+		}
+		name := path.Base(r.URL.Query().Get("path"))
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Length", fmt.Sprint(len(data)))
+		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(data)
 		return
 	}
 	data, name, err := h.sessions.DownloadFile(r.Context(), host, r.URL.Query().Get("path"))
@@ -1192,7 +1505,7 @@ func (h *Handler) trustHostKey(w http.ResponseWriter, r *http.Request) {
 		_, err = tx.ExecContext(r.Context(), `INSERT INTO host_key_history (user_id, host_id, action, previous_fingerprint, current_fingerprint) VALUES ($1, $2, $3, $4, $5)`, userID, r.PathValue("id"), action, nullableString(previous), input.Fingerprint)
 	}
 	if err == nil {
-		_, err = tx.ExecContext(r.Context(), `INSERT INTO audit_events (user_id, action, resource_type, resource_id, metadata) VALUES ($1, $2, 'host', $3, jsonb_build_object('previous_fingerprint', $4, 'current_fingerprint', $5))`, userID, "ssh.host_key."+action, r.PathValue("id"), nullableString(previous), input.Fingerprint)
+		_, err = tx.ExecContext(r.Context(), `INSERT INTO audit_events (user_id, action, resource_type, resource_id, metadata) VALUES ($1, $2, 'host', $3, jsonb_build_object('previous_fingerprint', $4::text, 'current_fingerprint', $5::text))`, userID, "ssh.host_key."+action, r.PathValue("id"), nullableString(previous), input.Fingerprint)
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not record host key trust change")
@@ -1232,7 +1545,7 @@ func (h *Handler) untrustHostKey(w http.ResponseWriter, r *http.Request) {
 		_, err = tx.ExecContext(r.Context(), `INSERT INTO host_key_history (user_id, host_id, action, previous_fingerprint) VALUES ($1, $2, 'untrusted', $3)`, userID, r.PathValue("id"), previous.String)
 	}
 	if err == nil {
-		_, err = tx.ExecContext(r.Context(), `INSERT INTO audit_events (user_id, action, resource_type, resource_id, metadata) VALUES ($1, 'ssh.host_key.untrusted', 'host', $2, jsonb_build_object('previous_fingerprint', $3))`, userID, r.PathValue("id"), nullableString(previous))
+		_, err = tx.ExecContext(r.Context(), `INSERT INTO audit_events (user_id, action, resource_type, resource_id, metadata) VALUES ($1, 'ssh.host_key.untrusted', 'host', $2, jsonb_build_object('previous_fingerprint', $3::text))`, userID, r.PathValue("id"), nullableString(previous))
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not record host key trust removal")

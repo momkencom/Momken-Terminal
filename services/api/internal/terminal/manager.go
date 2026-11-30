@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 	"golang.org/x/crypto/ssh/knownhosts"
@@ -413,7 +414,21 @@ func (m *Manager) ListFiles(ctx context.Context, host HostConfig, remotePath str
 		return nil, "", err
 	}
 	defer closeFn()
-	entries, err := sftpClient.ReadDir(cleanPath)
+	return listFilesOnSFTP(sftpClient, cleanPath)
+}
+
+// ListFilesWithinRoots validates and lists through the same SFTP session.
+func (m *Manager) ListFilesWithinRoots(ctx context.Context, host HostConfig, remotePath string, allowedRoots []string) ([]FileEntry, string, error) {
+	client, closeFn, clean, err := m.openAllowedSFTP(ctx, host, remotePath, allowedRoots)
+	if err != nil {
+		return nil, "", err
+	}
+	defer closeFn()
+	return listFilesOnSFTP(client, clean)
+}
+
+func listFilesOnSFTP(client *sftp.Client, cleanPath string) ([]FileEntry, string, error) {
+	entries, err := client.ReadDir(cleanPath)
 	if err != nil {
 		return nil, "", fmt.Errorf("could not list remote directory: %w", err)
 	}

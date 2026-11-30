@@ -36,6 +36,9 @@ func main() {
 	if _, err := db.Exec(`UPDATE terminal_sessions SET state = 'closed', ended_at = COALESCE(ended_at, now()) WHERE state IN ('connecting', 'active')`); err != nil {
 		log.Fatalf("could not recover stale terminal sessions: %v", err)
 	}
+	if _, err := db.Exec(`UPDATE remote_jobs SET status = 'interrupted', error = 'API restarted while the job was running', finished_at = COALESCE(finished_at, now()), updated_at = now() WHERE status IN ('running', 'stopping')`); err != nil {
+		log.Fatalf("could not recover interrupted background jobs: %v", err)
+	}
 
 	addr := os.Getenv("API_ADDR")
 	if addr == "" {
