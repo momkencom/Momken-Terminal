@@ -19,9 +19,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/terminal"
 )
 
-const maxEphemeralDownloadBytes = 25 << 20
+const maxEphemeralDownloadBytes = terminal.MaxRemoteDownload
 
 type ephemeralDownloadRequest struct {
 	Path           string `json:"path"`

@@ -24,3 +24,9 @@ func TestJoinRemotePathKeepsChildInsideParent(t *testing.T) {
 		t.Fatal("expected traversal to be rejected")
 	}
 }
+
+func TestMaxRemoteDownloadSupportsFilesLargerThan25MiB(t *testing.T) {
+	if MaxRemoteDownload < 100<<20 {
+		t.Fatalf("remote download limit = %d bytes; want at least 100 MiB", MaxRemoteDownload)
+	}
+}

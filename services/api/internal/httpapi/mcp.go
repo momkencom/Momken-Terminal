@@ -1231,7 +1231,7 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		audit(ctx, "list_files", in.HostID, map[string]any{"path": clean, "entry_count": len(entries)})
 		return nil, mcpFileListOutput{Path: clean, Entries: entries}, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "download_link_create", Title: "Create one-time file download link", Description: "Download a remote file through a temporary, single-use HTTPS link. Requires read scope; links expire after the requested TTL (default 30 minutes, maximum 24 hours unless configured lower). Files are limited to 25 MiB over SSH and 8 MiB from enrolled agents.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpDownloadLinkInput) (*mcp.CallToolResult, ephemeralDownloadResponse, error) {
+	mcp.AddTool(server, &mcp.Tool{Name: "download_link_create", Title: "Create one-time file download link", Description: "Download a remote file through a temporary, single-use HTTPS link. Requires read scope; links expire after the requested TTL (default 30 minutes, maximum 24 hours unless configured lower). Files are limited to 100 MiB over SSH and 8 MiB from enrolled agents.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpDownloadLinkInput) (*mcp.CallToolResult, ephemeralDownloadResponse, error) {
 		if err := require("read"); err != nil {
 			return nil, ephemeralDownloadResponse{}, err
 		}

@@ -15,7 +15,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-const MaxRemoteDownload = 25 << 20
+const MaxRemoteDownload = 100 << 20
 
 func ValidateRemoteName(name string) error {
 	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\\x00") {
