@@ -48,3 +48,18 @@ func TestAgentDownloadLimitIs200MiB(t *testing.T) {
 		t.Fatalf("agent download limit = %d bytes; want 200 MiB", maxAgentDownloadBytes)
 	}
 }
+
+func TestExecuteTaskJobExecUsesInjectedEnvironment(t *testing.T) {
+	payload := []byte(`{"command":"printf %s \"$API_TOKEN\"","environment":{"API_TOKEN":"agent-test-secret"}}`)
+	got := executeTask(config{}, command{ID:"job-secret", Kind:"job_exec", Payload:payload, TimeoutSeconds:5})
+	if got.Error != "" || got.ExitCode != 0 || got.Output != "agent-test-secret" {
+		t.Fatalf("Agent job did not receive its injected environment: %+v", got)
+	}
+}
+
+func TestMergeEnvironmentReplacesExistingVariable(t *testing.T) {
+	got := strings.Join(mergeEnvironment([]string{"PATH=/bin", "TOKEN=old", "HOME=/tmp"}, map[string]string{"TOKEN":"new", "DB_URL":"sqlite:test"}), "\n")
+	if strings.Contains(got, "TOKEN=old") || !strings.Contains(got, "TOKEN=new") || !strings.Contains(got, "DB_URL=sqlite:test") {
+		t.Fatalf("environment merge did not replace injected variables: %q", got)
+	}
+}

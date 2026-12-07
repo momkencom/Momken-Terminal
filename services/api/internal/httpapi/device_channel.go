@@ -66,6 +66,8 @@ func capabilityForAgentTask(kind string) (DeviceCapability, bool) {
 		return CapabilityFilesystemManage, true
 	case "terminal_open":
 		return CapabilityInteractiveTerminal, true
+	case "job_exec":
+		return CapabilityCommandExecution, true
 	default:
 		return "", false
 	}

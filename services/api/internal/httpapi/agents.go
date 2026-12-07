@@ -176,6 +176,17 @@ func (h *Handler) agentNext(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "could not retrieve command")
 		return
 	}
+	if item.TaskKind == "job_exec" {
+		job, decryptErr := decryptAgentJobPayload(h.encryptionKey, item.Payload)
+		if decryptErr != nil {
+			_, _ = h.db.ExecContext(r.Context(), `UPDATE agent_commands SET state='failed',error='Agent job payload could not be prepared',completed_at=now(),payload='{}'::jsonb WHERE id=$1 AND host_id=$2 AND state='running'`, item.ID, hostID)
+			writeError(w, http.StatusInternalServerError, "could not prepare Agent job")
+			return
+		}
+		clear(item.Payload)
+		item.Payload, _ = json.Marshal(job)
+		clear(job.Environment)
+	}
 	writeJSON(w, 200, item)
 }
 
@@ -191,7 +202,8 @@ func (h *Handler) agentResult(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var taskKind string
-	if err := h.db.QueryRowContext(r.Context(), `SELECT task_kind FROM agent_commands WHERE id=$1 AND host_id=$2 AND state='running'`, in.ID, hostID).Scan(&taskKind); err != nil {
+	var storedPayload []byte
+	if err := h.db.QueryRowContext(r.Context(), `SELECT task_kind,payload FROM agent_commands WHERE id=$1 AND host_id=$2 AND state='running'`, in.ID, hostID).Scan(&taskKind, &storedPayload); err != nil {
 		writeError(w, 404, "command not found")
 		return
 	}
@@ -203,7 +215,16 @@ func (h *Handler) agentResult(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, fmt.Sprintf("agent task output exceeds %d MiB", maxOutputBytes>>20))
 		return
 	}
-	result, err := h.db.ExecContext(r.Context(), `UPDATE agent_commands SET state=CASE WHEN $3<>'' THEN 'failed' ELSE 'completed' END,output=$4,exit_code=$5,error=$3,completed_at=now() WHERE id=$1 AND host_id=$2 AND state='running'`, in.ID, hostID, in.Error, in.Output, in.ExitCode)
+	if taskKind == "job_exec" {
+		job, decryptErr := decryptAgentJobPayload(h.encryptionKey, storedPayload)
+		if decryptErr != nil {
+			writeError(w, http.StatusInternalServerError, "could not validate Agent job result")
+			return
+		}
+		in.Output, in.Error = redactAgentJobResult(in.Output, in.Error, job.Environment)
+		clear(job.Environment)
+	}
+	result, err := h.db.ExecContext(r.Context(), `UPDATE agent_commands SET state=CASE WHEN $3<>'' THEN 'failed' ELSE 'completed' END,output=$4,exit_code=$5,error=$3,completed_at=now(),payload=CASE WHEN task_kind='job_exec' THEN '{}'::jsonb ELSE payload END WHERE id=$1 AND host_id=$2 AND state='running'`, in.ID, hostID, in.Error, in.Output, in.ExitCode)
 	if err != nil {
 		writeError(w, 500, "could not save command result")
 		return

@@ -90,10 +90,6 @@ func (h *Handler) startWebJob(w http.ResponseWriter, r *http.Request) {
 		writeError(w, status, "could not load owned SSH host")
 		return
 	}
-	if host.AuthType == "agent" {
-		writeError(w, http.StatusNotImplemented, "background command jobs currently require a direct SSH device; Agent secret injection is not enabled yet")
-		return
-	}
 	secretEnvironment, secretIDs, err := h.resolveJobSecretBindings(r.Context(), userID, input.HostID, input.Environment, input.SecretRefs)
 	if err != nil {
 		writeError(w, http.StatusForbidden, err.Error())
@@ -137,7 +133,22 @@ func (h *Handler) startWebJob(w http.ResponseWriter, r *http.Request) {
 	_, _ = h.db.ExecContext(r.Context(), `INSERT INTO audit_events(user_id,action,resource_type,resource_id,metadata) VALUES($1,'job.started','host',$2,jsonb_build_object('job_id',$3,'command_sha256',$4,'timeout_seconds',$5,'environment',$6,'secret_ids',$7::jsonb))`, userID, input.HostID, id, hex.EncodeToString(sum[:]), int(timeout.Seconds()), input.Environment, string(secretIDsJSON))
 	go func() {
 		defer clear(secretEnvironment)
-		output, code, _, runErr := h.sessions.RunCommandWithEnv(jobCtx, host, input.Command, timeout, secretEnvironment)
+		channel, channelErr := deviceChannelForHost(host, CapabilityCommandExecution)
+		var output string
+		var code int
+		var runErr error
+		if channelErr != nil {
+			runErr = channelErr
+		} else if channel == "agent" {
+			var payload json.RawMessage
+			payload, runErr = encryptAgentJobPayload(h.encryptionKey, input.Command, secretEnvironment)
+			if runErr == nil {
+				output, runErr = h.runAgentTask(jobCtx, input.HostID, userID, "job_exec", json.RawMessage(payload), timeout)
+			}
+			code = 0
+		} else {
+			output, code, _, runErr = h.sessions.RunCommandWithEnv(jobCtx, host, input.Command, timeout, secretEnvironment)
+		}
 		finished := time.Now()
 		h.mcpJobMu.Lock()
 		defer h.mcpJobMu.Unlock()

@@ -224,21 +224,24 @@ func serve(cfg config) error {
 	}
 }
 func execute(c command) result {
+	return executeWithEnvironment(c, c.Command, nil)
+}
+
+func executeWithEnvironment(c command, commandText string, environment map[string]string) result {
 	out := result{ID: c.ID, ExitCode: -1}
-	if strings.TrimSpace(c.Command) == "" || strings.ContainsRune(c.Command, '\x00') || len(c.Command) > 16*1024 {
+	if strings.TrimSpace(commandText) == "" || strings.ContainsRune(commandText, '\x00') || len(commandText) > 16*1024 {
 		out.Error = "invalid command"
 		return out
 	}
 	seconds := c.TimeoutSeconds
-	if seconds < 1 {
-		seconds = 15
-	}
-	if seconds > 60 {
-		seconds = 60
-	}
+	if seconds < 1 { seconds = 15 }
+	if seconds > 60 { seconds = 60 }
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(seconds)*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/bin/sh", "-lc", c.Command)
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-lc", commandText)
+	if len(environment) > 0 {
+		cmd.Env = mergeEnvironment(os.Environ(), environment)
+	}
 	var buf bytes.Buffer
 	cmd.Stdout = &limitedWriter{w: &buf, n: 64 << 10}
 	cmd.Stderr = &limitedWriter{w: &buf, n: 64 << 10}
@@ -264,6 +267,17 @@ func execute(c command) result {
 type limitedWriter struct {
 	w io.Writer
 	n int
+}
+
+func mergeEnvironment(base []string, extra map[string]string) []string {
+	merged := make([]string, 0, len(base)+len(extra))
+	for _, entry := range base {
+		name, _, ok := strings.Cut(entry, "=")
+		if _, replaced := extra[name]; ok && replaced { continue }
+		merged = append(merged, entry)
+	}
+	for name, value := range extra { merged = append(merged, name+"="+value) }
+	return merged
 }
 
 func (l *limitedWriter) Write(p []byte) (int, error) {
@@ -298,6 +312,19 @@ func agentFilesystemRoot(euid int, home string) string {
 func executeTask(cfg config, c command) result {
 	if c.Kind == "" || c.Kind == "exec" {
 		return execute(c)
+	}
+	if c.Kind == "job_exec" {
+		var payload struct {
+			Command string `json:"command"`
+			Environment map[string]string `json:"environment"`
+		}
+		if err := json.Unmarshal(c.Payload, &payload); err != nil || len(payload.Environment) > 64 {
+			return result{ID:c.ID, ExitCode:-1, Error:"invalid Agent job payload"}
+		}
+		defer clear(payload.Environment)
+		out := executeWithEnvironment(c, payload.Command, payload.Environment)
+		if out.ExitCode != 0 && out.Error == "" { out.Error = fmt.Sprintf("command exited with status %d", out.ExitCode) }
+		return out
 	}
 	out := result{ID: c.ID, ExitCode: 0}
 	var p fsPayload
