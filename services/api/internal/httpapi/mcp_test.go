@@ -3,7 +3,11 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +16,32 @@ import (
 	"testing"
 	"time"
 )
+
+func TestMCPAgentEnrollmentRequiresExistingSSHDevice(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	h := &Handler{mcpPublicOrigin: "https://dev.terminal.momken.com"}
+	server := h.newMCPServer(mcpAuth{userID: "test-user", scopes: []string{"write"}})
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	go func() { _ = server.Run(ctx, serverTransport) }()
+	client := mcp.NewClient(&mcp.Implementation{Name: "ssh-first-enrollment-test", Version: "1.0"}, nil)
+	session, err := client.Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "agent_enrollment_create", Arguments: map[string]any{"host_id": "", "name": "standalone-agent"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result == nil || !result.IsError {
+		t.Fatalf("Agent-only enrollment should be rejected: %#v", result)
+	}
+	encoded, _ := json.Marshal(result.Content)
+	if !strings.Contains(string(encoded), "add an SSH device before enrolling an Agent") {
+		t.Fatalf("unexpected enrollment error: %s", encoded)
+	}
+}
 
 func TestMCPBearerTokenParsing(t *testing.T) {
 	cases := []struct {
@@ -60,6 +90,121 @@ func TestMCPAdminKeyRequiredAndConstantTimeCompared(t *testing.T) {
 	}
 }
 
+func TestMCPUploadLimitIs200MiBAndEncodedPayloadFitsTransport(t *testing.T) {
+	const want = 200 << 20
+	if maxMCPUploadBytes != want {
+		t.Fatalf("MCP upload limit = %d bytes; want %d", maxMCPUploadBytes, want)
+	}
+	if got := maxMCPUploadRequestBodyBytes; got < base64.StdEncoding.EncodedLen(want) {
+		t.Fatalf("MCP transport body limit = %d; cannot carry Base64 for %d bytes", got, want)
+	}
+}
+
+func TestMCPUploadContentRejectsInvalidBase64AndOversizeData(t *testing.T) {
+	if _, err := decodeMCPUploadContent("not-base64!"); err == nil {
+		t.Fatal("invalid Base64 content was accepted")
+	}
+	if err := validateMCPUploadEncodedLength(base64.StdEncoding.EncodedLen(maxMCPUploadBytes) + 1); err == nil {
+		t.Fatal("encoded upload larger than 200 MiB was accepted")
+	}
+	data, err := decodeMCPUploadContent(base64.StdEncoding.EncodeToString([]byte("hello")))
+	if err != nil || string(data) != "hello" {
+		t.Fatalf("valid upload payload failed: %q, %v", data, err)
+	}
+}
+
+func TestMCPUploadApprovalSummaryDoesNotStoreFileContents(t *testing.T) {
+	content := []byte("private upload contents")
+	input := mcpUploadInput{Path: "/srv/app/artifact.bin", ContentBase64: base64.StdEncoding.EncodeToString(content)}
+	summary := mcpApprovalSummary("upload_file", input)
+	if summary["path"] != input.Path || summary["content_bytes"] != len(content) {
+		t.Fatalf("unexpected approval summary metadata: %#v", summary)
+	}
+	if _, ok := summary["content_base64"]; ok {
+		t.Fatal("approval summary must not store file contents")
+	}
+	sum := sha256.Sum256(content)
+	if summary["content_sha256"] != hex.EncodeToString(sum[:]) {
+		t.Fatalf("approval summary hash = %#v, want content digest", summary["content_sha256"])
+	}
+}
+
+func TestMCPUploadFileRequiresWriteScope(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	server := (&Handler{}).newMCPServer(mcpAuth{userID: "test-user", scopes: []string{"read"}})
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	go func() { _ = server.Run(ctx, serverTransport) }()
+	client := mcp.NewClient(&mcp.Implementation{Name: "mcp-upload-scope-test", Version: "1.0"}, nil)
+	session, err := client.Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "upload_file", Arguments: map[string]any{"host_id": "test-host", "path": "/tmp/test.bin", "content_base64": "aGVsbG8="}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result == nil || !result.IsError {
+		t.Fatalf("upload_file without write scope = %#v, want permission error", result)
+	}
+}
+
+func TestMCPToolScopeErrorIncludesOAuthChallengeMetadata(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	server := (&Handler{mcpPublicOrigin: "https://mcp.example.test"}).newMCPServer(mcpAuth{userID: "test-user", scopes: []string{"read"}})
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	go func() { _ = server.Run(ctx, serverTransport) }()
+	client := mcp.NewClient(&mcp.Implementation{Name: "mcp-scope-challenge-test", Version: "1.0"}, nil)
+	session, err := client.Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "upload_file", Arguments: map[string]any{"host_id": "test-host", "path": "/tmp/test.bin", "content_base64": "aGVsbG8="}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result == nil || !result.IsError {
+		t.Fatalf("upload_file without write scope = %#v, want permission error", result)
+	}
+	challenge, ok := result.Meta["mcp/www_authenticate"].([]any)
+	challengeText := fmt.Sprint(challenge)
+	if !ok || len(challenge) != 1 || !strings.Contains(challengeText, `error="insufficient_scope"`) || !strings.Contains(challengeText, `error_description=`) || !strings.Contains(challengeText, `resource_metadata="https://mcp.example.test/.well-known/oauth-protected-resource/mcp"`) {
+		t.Fatalf("scope error metadata = %#v, want OAuth insufficient_scope challenge with protected-resource metadata", result.Meta)
+	}
+}
+
+func TestMCPRestrictedTokenCannotCreateHostsOrEnrollAgents(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	server := (&Handler{}).newMCPServer(mcpAuth{userID: "test-user", scopes: []string{"read", "write"}, hostRestrictionsEnabled: true, allowedHosts: []string{"allowed-host"}})
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	go func() { _ = server.Run(ctx, serverTransport) }()
+	client := mcp.NewClient(&mcp.Implementation{Name: "mcp-restricted-host-management-test", Version: "1.0"}, nil)
+	session, err := client.Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	for _, call := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"host_create", map[string]any{"name": "new", "hostname": "192.0.2.2", "username": "operator", "auth_type": "password", "credential": "not-used"}},
+		{"agent_enrollment_create", map[string]any{"name": "new-agent"}},
+	} {
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: call.name, Arguments: call.args})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result == nil || !result.IsError {
+			t.Errorf("%s with host-restricted token = %#v, want policy error", call.name, result)
+		}
+	}
+}
+
 func TestMCPDownloadLinkRequiresReadScope(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -78,6 +223,18 @@ func TestMCPDownloadLinkRequiresReadScope(t *testing.T) {
 	}
 	if result == nil || !result.IsError {
 		t.Fatalf("download_link_create without read scope = %#v, want permission error", result)
+	}
+}
+
+func TestMCPApprovalMigrationCoversEveryApprovalProtectedTool(t *testing.T) {
+	migration, err := os.ReadFile("../../migrations/019_mcp_approval_tool_coverage_complete.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range []string{"write_file", "run_command", "upload_file", "docker_container_action", "systemd_service_action", "sftp_delete", "sftp_rename", "sftp_mkdir", "terminal_session_open", "terminal_session_write", "terminal_session_resize", "terminal_session_close", "terminal_tunnel_create", "terminal_tunnel_close", "ssh_key_install", "host_key_trust", "host_delete", "host_key_untrust", "agent_revoke"} {
+		if !strings.Contains(string(migration), "'"+tool+"'") {
+			t.Errorf("approval migration does not allow tool %q", tool)
+		}
 	}
 }
 
@@ -102,13 +259,33 @@ func TestMCPServerPublishesExpectedTools(t *testing.T) {
 	for _, tool := range result.Tools {
 		names[tool.Name] = true
 		descriptions[tool.Name] = tool.Description
+		encoded, marshalErr := json.Marshal(tool.Meta["securitySchemes"])
+		if marshalErr != nil {
+			t.Errorf("MCP tool %q securitySchemes cannot be serialized: %v", tool.Name, marshalErr)
+			continue
+		}
+		var schemes []struct {
+			Type   string   `json:"type"`
+			Scopes []string `json:"scopes"`
+		}
+		if err := json.Unmarshal(encoded, &schemes); err != nil || len(schemes) != 1 || schemes[0].Type != "oauth2" || len(schemes[0].Scopes) == 0 {
+			t.Errorf("MCP tool %q must advertise one OAuth2 security scheme with required scopes; got %s (error: %v)", tool.Name, encoded, err)
+		} else {
+			expectedScopes := map[string]string{"hosts_list": "read", "upload_file": "write", "write_file": "write", "run_command": "exec", "ssh_exec_many": "exec", "job_start": "exec", "session_exec": "exec"}
+			if expected, exists := expectedScopes[tool.Name]; exists && !containsString(schemes[0].Scopes, expected) {
+				t.Errorf("MCP tool %q advertises scopes %v, want %q", tool.Name, schemes[0].Scopes, expected)
+			}
+		}
 	}
 	for _, name := range []string{"run_command", "ssh_exec"} {
 		if !strings.Contains(descriptions[name], "command restrictions are enabled") {
 			t.Errorf("MCP tool %q must explain that command allowlists are conditional; got %q", name, descriptions[name])
 		}
 	}
-	for _, name := range []string{"list_devices", "device_diagnostics", "system_metrics", "process_list", "docker_list", "systemd_services", "docker_inspect", "docker_logs", "systemd_service_show", "systemd_service_logs", "docker_container_action", "systemd_service_action", "list_files", "read_file", "download_link_create", "write_file", "run_command", "hosts_list", "ssh_exec", "sftp_list", "sftp_read", "sftp_write", "sftp_delete", "sftp_rename", "sftp_mkdir", "session_open", "session_exec", "session_close", "session_list", "ssh_exec_many", "job_start", "job_status", "job_stop", "job_list", "compose_preview_list", "compose_preview_render", "compose_preview_audit"} {
+	if len(result.Tools) != 67 {
+		t.Fatalf("MCP server published %d tools, want exactly 67", len(result.Tools))
+	}
+	for _, name := range []string{"list_devices", "device_diagnostics", "system_metrics", "monitoring_snapshot", "resource_alerts", "monitoring_history", "process_list", "docker_list", "systemd_services", "docker_inspect", "docker_logs", "systemd_service_show", "systemd_service_logs", "docker_container_action", "systemd_service_action", "list_files", "read_file", "upload_file", "download_link_create", "write_file", "run_command", "hosts_list", "ssh_exec", "sftp_list", "sftp_read", "sftp_write", "sftp_delete", "sftp_rename", "sftp_mkdir", "session_open", "session_exec", "session_close", "session_list", "terminal_sessions_list", "terminal_session_open", "terminal_session_write", "terminal_session_read", "terminal_session_resize", "terminal_session_close", "terminal_tunnels_list", "terminal_tunnel_create", "terminal_tunnel_close", "ssh_keys_list", "ssh_keys_create", "ssh_key_delete", "ssh_key_install", "host_key_trust", "host_key_untrust", "host_key_probe", "host_key_history", "audit_events_list", "agent_enrollment_create", "agent_revoke", "ssh_config_parse", "ssh_config_export", "host_security_events", "host_create", "host_delete", "mcp_approval_status", "ssh_exec_many", "job_start", "job_status", "job_stop", "job_list", "compose_preview_list", "compose_preview_render", "compose_preview_audit"} {
 		if !names[name] {
 			t.Errorf("MCP tool %q not registered", name)
 		}
@@ -119,7 +296,7 @@ func TestMCPOriginGuardAllowsConfiguredPublicOriginBehindProxy(t *testing.T) {
 	h := &Handler{mcpPublicOrigin: "https://mcp.example.test"}
 	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	req := httptest.NewRequest("POST", "http://127.0.0.1:8081/mcp", nil)
-	req.Host = "127.0.0.1:8081"
+	req.Host = "mcp.example.test"
 	req.Header.Set("Origin", "https://mcp.example.test")
 	rec := httptest.NewRecorder()
 	h.mcpOriginGuard(next).ServeHTTP(rec, req)
@@ -127,6 +304,14 @@ func TestMCPOriginGuardAllowsConfiguredPublicOriginBehindProxy(t *testing.T) {
 		t.Fatalf("same public origin blocked: %d %s", rec.Code, rec.Body.String())
 	}
 	req = httptest.NewRequest("POST", "http://127.0.0.1:8081/mcp", nil)
+	req.Host = "attacker.test"
+	rec = httptest.NewRecorder()
+	h.mcpOriginGuard(next).ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("untrusted Host header allowed without Origin: %d", rec.Code)
+	}
+	req = httptest.NewRequest("POST", "http://127.0.0.1:8081/mcp", nil)
+	req.Host = "mcp.example.test"
 	req.Header.Set("Origin", "https://attacker.test")
 	rec = httptest.NewRecorder()
 	h.mcpOriginGuard(next).ServeHTTP(rec, req)

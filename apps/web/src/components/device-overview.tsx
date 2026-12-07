@@ -2,19 +2,18 @@
 
 import {
   Activity,
-  ArrowDownToLine,
-  ArrowUpRight,
   CircleCheck,
   Cloud,
   HardDrive,
-  Plus,
   RefreshCw,
   Search,
   Server,
   ShieldCheck,
-  TerminalSquare,
   Wifi,
   WifiOff,
+  Trash2,
+  Eye,
+  Pencil,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -48,6 +47,11 @@ import {
   InputGroupAddon,
   InputGroupInput,
 } from "@/components/ui/input-group";
+import { ConfirmActionDialog } from "@/components/confirm-action-dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { useState } from "react";
+import { getDeviceConnectionLabel, getDeviceConnectionStatus } from "@/lib/device-connections";
 
 export type Device = {
   id: string;
@@ -57,7 +61,7 @@ export type Device = {
   username: string;
   auth_type: string;
   created_at: string;
-  connection_type?: "ssh" | "agent";
+  connection_type?: "ssh" | "agent" | "hybrid";
   agent_online?: boolean;
 };
 type Props = {
@@ -68,22 +72,24 @@ type Props = {
   locale: "ar" | "en";
   query: string;
   onQueryChange: (value: string) => void;
-  onAddDevice: () => void;
-  onImport: () => void;
-  onExport: () => void;
   onRefresh: () => void;
-  onOpenTerminal: (id: string) => void;
+  onOpenOverview: (id: string) => void;
+  onDeleteDevice: (id: string) => Promise<void>;
+  onRenameDevice: (id: string, name: string) => Promise<void>;
+  onAddAgent: () => void;
 };
 
 export function DeviceOverview(props: Props) {
+  const [deleteTarget, setDeleteTarget] = useState<Device | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [renameTarget, setRenameTarget] = useState<Device | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+  const [renaming, setRenaming] = useState(false);
   const ar = props.locale === "ar";
   const agentDevices = props.devices.filter(
-    (device) => device.connection_type === "agent",
+    (device) => device.connection_type === "agent" || device.connection_type === "hybrid",
   );
   const onlineAgents = agentDevices.filter((device) => device.agent_online);
-  const sshDevices = props.devices.filter(
-    (device) => device.connection_type !== "agent",
-  );
   const stats = [
     {
       label: ar ? "إجمالي الأجهزة" : "Total devices",
@@ -94,18 +100,18 @@ export function DeviceOverview(props: Props) {
       icon: Server,
     },
     {
-      label: ar ? "اتصال Agent" : "Agent connections",
+      label: ar ? "اتصال Agent النشط" : "Active Agent connections",
       value: onlineAgents.length,
       detail: ar
-        ? agentDevices.length + " أجهزة مسجلة"
-        : agentDevices.length + " enrolled devices",
+        ? agentDevices.length + " أجهزة تدعم Agent"
+        : agentDevices.length + " devices with Agent capability",
       icon: Cloud,
     },
     {
-      label: ar ? "اتصالات SSH" : "SSH connections",
-      value: sshDevices.length,
-      detail: ar ? "اتصالات مباشرة موثوقة" : "Direct trusted connections",
-      icon: TerminalSquare,
+      label: ar ? "أجهزة SSH" : "SSH-capable devices",
+      value: props.devices.filter((device) => device.connection_type !== "agent").length,
+      detail: ar ? "قناة اتصال SSH متاحة" : "Devices with SSH fallback",
+      icon: Server,
     },
     {
       label: ar ? "حالة المنصة" : "Platform status",
@@ -173,8 +179,8 @@ export function DeviceOverview(props: Props) {
             <CardTitle>{ar ? "الأجهزة" : "Devices"}</CardTitle>
             <CardDescription>
               {ar
-                ? "إدارة اتصالات SSH وأجهزة Agent من مكان واحد."
-                : "Manage SSH connections and Agent devices in one place."}
+                ? "إدارة الأجهزة المرتبطة بحسابك عبر Connector Agent."
+                : "Manage devices enrolled to your account through Connector Agent."}
             </CardDescription>
           </div>
           <CardAction className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
@@ -200,17 +206,9 @@ export function DeviceOverview(props: Props) {
               />
               {ar ? "تحديث" : "Refresh"}
             </Button>
-            <Button size="sm" variant="outline" onClick={props.onImport}>
-              <ArrowDownToLine data-icon="inline-start" />
-              {ar ? "استيراد" : "Import"}
-            </Button>
-            <Button size="sm" variant="outline" onClick={props.onExport}>
-              <ArrowUpRight data-icon="inline-start" />
-              {ar ? "تصدير" : "Export"}
-            </Button>
-            <Button size="sm" onClick={props.onAddDevice}>
-              <Plus data-icon="inline-start" />
-              {ar ? "إضافة جهاز" : "Add device"}
+            <Button size="sm" variant="outline" onClick={props.onAddAgent}>
+              <Cloud data-icon="inline-start" />
+              {ar ? "ربط Agent" : "Connect Agent"}
             </Button>
           </CardAction>
         </CardHeader>
@@ -243,15 +241,17 @@ export function DeviceOverview(props: Props) {
                       ? "جرّب تغيير كلمات البحث."
                       : "Try changing your search terms."
                     : ar
-                      ? "اربط خادم SSH أو سجّل جهازاً عبر Agent لبدء استخدام مساحة العمل."
-                      : "Connect an SSH host or enroll a device with Agent to get started."}
+                      ? "أضف جهاز SSH أو اربط Agent بجهاز SSH موجود لتفعيل الاتصال الاحتياطي."
+                      : "Add an SSH device or link an Agent to an existing SSH device for automatic fallback."}
                 </EmptyDescription>
               </EmptyHeader>
               {!props.devices.length && (
-                <Button onClick={props.onAddDevice}>
-                  <Plus data-icon="inline-start" />
-                  {ar ? "إضافة جهاز" : "Add device"}
-                </Button>
+                <div className="flex flex-wrap justify-center gap-2">
+                  <Button onClick={props.onAddAgent}>
+                    <Cloud data-icon="inline-start" />
+                    {ar ? "ربط Agent" : "Connect Agent"}
+                  </Button>
+                </div>
               )}
             </Empty>
           ) : (
@@ -273,34 +273,31 @@ export function DeviceOverview(props: Props) {
                 <TableBody>
                   {props.filteredDevices.map((device) => {
                     const agent = device.connection_type === "agent";
-                    const online = !agent || device.agent_online;
+                    const online = device.connection_type === "ssh" || Boolean(device.agent_online);
+                    const connectionLabel = getDeviceConnectionLabel(device);
+                    const connectionStatus = getDeviceConnectionStatus(device, props.locale);
                     return (
                       <TableRow key={device.id}>
                         <TableCell className="ps-4">
                           <div className="flex min-w-44 items-center gap-3">
                             <span className="grid size-9 shrink-0 place-items-center rounded-lg border bg-muted/50">
-                              {agent ? (
-                                <Cloud className="size-4 text-muted-foreground" />
-                              ) : (
-                                <Server className="size-4 text-muted-foreground" />
-                              )}
+                              {agent ? <Cloud className="size-4 text-muted-foreground" /> : <Server className="size-4 text-muted-foreground" />}
                             </span>
                             <span className="min-w-0">
                               <span className="block truncate text-sm font-medium">
                                 {device.name}
                               </span>
                               <span className="block truncate font-mono text-[11px] text-muted-foreground">
-                                {agent
-                                  ? "Outbound Agent"
-                                  : device.hostname + ":" + device.port}
+                                {device.hostname}:{device.port}
                               </span>
                             </span>
                           </div>
                         </TableCell>
                         <TableCell>
-                          <Badge variant="outline">
-                            {agent ? "Agent" : "SSH"}
-                          </Badge>
+                          <div className="flex flex-wrap gap-1">
+                            <Badge variant="outline">{connectionLabel}</Badge>
+                            {device.connection_type === "hybrid" && <Badge variant="secondary">{ar ? "قناتان" : "Dual channel"}</Badge>}
+                          </div>
                         </TableCell>
                         <TableCell>
                           <Badge
@@ -312,32 +309,18 @@ export function DeviceOverview(props: Props) {
                             ) : (
                               <WifiOff className="size-3" />
                             )}
-                            {agent
-                              ? online
-                                ? ar
-                                  ? "متصل"
-                                  : "Online"
-                                : ar
-                                  ? "غير متصل"
-                                  : "Offline"
-                              : ar
-                                ? "جاهز"
-                                : "Configured"}
+                            {connectionStatus}
                           </Badge>
                         </TableCell>
                         <TableCell className="text-sm text-muted-foreground">
                           {device.username}
                         </TableCell>
                         <TableCell className="pe-4 text-end">
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            disabled={agent && !online}
-                            onClick={() => props.onOpenTerminal(device.id)}
-                          >
-                            <TerminalSquare data-icon="inline-start" />
-                            {ar ? "فتح الطرفية" : "Open terminal"}
-                          </Button>
+                          <div className="flex items-center justify-end gap-1">
+                            <Button size="icon-sm" variant="ghost" aria-label={ar ? "تغيير اسم الجهاز" : "Rename device"} title={ar ? "تغيير الاسم الظاهر فقط" : "Change display name only"} onClick={() => { setRenameTarget(device); setRenameValue(device.name); }}><Pencil className="size-4" /></Button>
+                            <Button size="icon-sm" variant="ghost" aria-label={ar ? "نظرة عامة" : "Overview"} onClick={() => props.onOpenOverview(device.id)}><Eye className="size-4" /></Button>
+                            <Button size="icon-sm" variant="ghost" className="text-destructive hover:text-destructive" aria-label={ar ? "حذف الجهاز" : "Delete device"} onClick={() => setDeleteTarget(device)}><Trash2 className="size-4" /></Button>
+                          </div>
                         </TableCell>
                       </TableRow>
                     );
@@ -348,6 +331,23 @@ export function DeviceOverview(props: Props) {
           )}
         </CardContent>
       </Card>
+      <Dialog open={renameTarget !== null} onOpenChange={(open) => { if (!open && !renaming) setRenameTarget(null); }}>
+        <DialogContent dir={ar ? "rtl" : "ltr"}>
+          <DialogHeader>
+            <DialogTitle>{ar ? "تغيير اسم الجهاز" : "Rename device"}</DialogTitle>
+            <DialogDescription>{ar ? "غيّر الاسم المعروض في قائمة Devices فقط. لن تتغير هوية الجهاز أو عنوان الخادم أو إعدادات الاتصال." : "Change only the label shown in the Devices list. Device identity, server address and connection settings will remain unchanged."}</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <label htmlFor="device-display-name" className="text-sm font-medium">{ar ? "اسم الجهاز" : "Device name"}</label>
+            <Input id="device-display-name" value={renameValue} onChange={(event) => setRenameValue(event.target.value)} maxLength={100} autoFocus />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRenameTarget(null)} disabled={renaming}>{ar ? "إلغاء" : "Cancel"}</Button>
+            <Button disabled={renaming || !renameValue.trim() || renameValue.trim() === renameTarget?.name} onClick={async () => { if (!renameTarget) return; setRenaming(true); try { await props.onRenameDevice(renameTarget.id, renameValue.trim()); setRenameTarget(null); } finally { setRenaming(false); } }}>{renaming ? (ar ? "جارٍ الحفظ…" : "Saving…") : (ar ? "حفظ الاسم" : "Save name")}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <ConfirmActionDialog open={deleteTarget !== null} onOpenChange={(open) => { if (!open) setDeleteTarget(null); }} title={ar ? "حذف الجهاز؟" : "Delete device?"} description={ar ? "سيتم حذف بيانات الاتصال واعتماد Agent لهذا الجهاز. أغلق جلسات الطرفية النشطة أولاً." : "This removes the saved connection and Agent enrollment. Close active terminal sessions first."} cancelLabel={ar ? "إلغاء" : "Cancel"} confirmLabel={ar ? "حذف الجهاز" : "Delete device"} busy={deleting} onConfirm={async () => { if (!deleteTarget) return; setDeleting(true); try { await props.onDeleteDevice(deleteTarget.id); setDeleteTarget(null); } finally { setDeleting(false); } }} />
       <div className="grid gap-3 lg:grid-cols-2">
         <Card className="shadow-none">
           <CardContent className="flex items-start gap-3 p-4">
@@ -360,8 +360,8 @@ export function DeviceOverview(props: Props) {
               </p>
               <p className="mt-1 text-xs leading-5 text-muted-foreground">
                 {ar
-                  ? "تُشفّر بيانات اعتماد SSH قبل تخزينها، وتبقى مفاتيح Agent خاصة بكل جهاز."
-                  : "SSH credentials are encrypted at rest and Agent credentials remain device-specific."}
+                  ? "يحصل كل جهاز على اعتماد مستقل وآمن بعد إتمام الربط."
+                  : "Each device receives its own secure credential after enrollment."}
               </p>
             </div>
             <Badge variant="secondary" className="ms-auto shrink-0">
@@ -381,8 +381,8 @@ export function DeviceOverview(props: Props) {
               </p>
               <p className="mt-1 text-xs leading-5 text-muted-foreground">
                 {ar
-                  ? "استخدم SSH المباشر أو Agent عبر HTTPS دون فتح منافذ واردة."
-                  : "Use direct SSH or outbound HTTPS Agent connections without opening inbound ports."}
+                  ? "يتصل Agent بالخدمة عبر HTTPS الصادر دون الحاجة لفتح منافذ واردة."
+                  : "Agent connects over outbound HTTPS without opening inbound ports."}
               </p>
             </div>
             <Badge

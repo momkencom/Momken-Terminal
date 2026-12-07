@@ -1,10 +1,13 @@
 /* eslint-disable @next/next/no-img-element */
 "use client";
 
-import { useCallback, useMemo, useRef, useState, type FormEvent } from "react";
+import { usesAgentTransport } from "@/lib/device-connections";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
+  ArrowLeft,
   Code2,
   Download,
+  HardDrive,
   Eye,
   File,
   Folder,
@@ -71,7 +74,8 @@ type Host = {
   name: string;
   hostname: string;
   username: string;
-  connection_type?: string;
+  connection_type?: "ssh" | "agent" | "hybrid";
+  agent_online?: boolean;
 };
 type Entry = {
   name: string;
@@ -120,7 +124,7 @@ const labels = {
     failed: "Operation failed",
     done: "Operation completed",
     uploadLimit:
-      "Maximum Agent upload size is 6 MiB per file; direct SSH supports 100 MiB.",
+      "Maximum upload size is 200 MiB per file for both Agent and SSH devices.",
     edit: "Edit",
     editorTitle: "Text editor",
     editorHint:
@@ -165,7 +169,7 @@ const labels = {
     failed: "فشلت العملية",
     done: "اكتملت العملية",
     uploadLimit:
-      "حد رفع Agent هو 6 ميجابايت للملف؛ اتصال SSH المباشر يدعم 100 ميجابايت.",
+      "الحد الأقصى لرفع الملفات 200 ميجابايت لكل ملف عبر Agent وSSH.",
     edit: "تحرير",
     editorTitle: "محرر النصوص",
     editorHint:
@@ -193,12 +197,16 @@ function formatSize(bytes: number) {
 export function FileBrowser({
   hosts,
   locale,
+  onBack,
+  initialHostID = "",
 }: {
   hosts: Host[];
   locale: Locale;
+  onBack?: () => void;
+  initialHostID?: string;
 }) {
   const t = labels[locale];
-  const [hostID, setHostID] = useState("");
+  const [hostID, setHostID] = useState(initialHostID);
   const [remotePath, setRemotePath] = useState(".");
   const [entries, setEntries] = useState<Entry[]>([]);
   const [loading, setLoading] = useState(false);
@@ -246,6 +254,15 @@ export function FileBrowser({
     },
     [t.error],
   );
+  useEffect(() => {
+    if (!initialHostID) return;
+    void Promise.resolve().then(() => {
+      setHostID(initialHostID);
+      setRemotePath(".");
+      void load(initialHostID, ".");
+    });
+  }, [initialHostID, load]);
+
   function goTo(next: string) {
     setRemotePath(next);
     void load(hostID, next);
@@ -302,10 +319,7 @@ export function FileBrowser({
   }
   async function uploadFile(file?: globalThis.File) {
     if (!file || !hostID) return;
-    const limit =
-      selectedHost?.connection_type === "agent"
-        ? 6 * 1024 * 1024
-        : 100 * 1024 * 1024;
+    const limit = 200 * 1024 * 1024;
     if (file.size > limit) {
       toast.error(t.uploadLimit);
       return;
@@ -495,11 +509,14 @@ export function FileBrowser({
     }
   }
   return (
-    <Card>
-      <CardHeader className="gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="space-y-1">
+    <Card className="fixed inset-0 z-50 flex flex-col overflow-hidden rounded-none border-0 bg-background p-2 sm:p-4">
+      <CardHeader className="shrink-0 gap-4 border-b bg-card sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex min-w-0 items-center gap-3">
+          {onBack && <Button type="button" size="icon" variant="outline" onClick={onBack} aria-label={locale === "ar" ? "رجوع للأجهزة" : "Back to devices"}><ArrowLeft className="size-4" /></Button>}
+          <div className="min-w-0 space-y-1">
           <CardTitle>{t.title}</CardTitle>
           <CardDescription>{t.description}</CardDescription>
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <div className="w-full min-w-48 sm:w-64">
@@ -521,7 +538,7 @@ export function FileBrowser({
                 {hosts.map((host) => (
                   <SelectItem key={host.id} value={host.id}>
                     {host.name} ·{" "}
-                    {host.connection_type === "agent" ? "Agent" : host.hostname}
+                    {usesAgentTransport(host) ? "Agent" : host.hostname}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -538,7 +555,7 @@ export function FileBrowser({
           </Button>
         </div>
       </CardHeader>
-      <CardContent className="space-y-4">
+      <CardContent className="min-h-0 flex-1 space-y-4 overflow-auto">
         {!hostID ? (
           <Empty className="min-h-64 border border-dashed">
             <EmptyHeader>
@@ -561,10 +578,12 @@ export function FileBrowser({
                 variant="ghost"
                 size="sm"
                 className="h-7 px-2"
-                onClick={() => goTo(remotePath.startsWith("/") ? "/" : ".")}
+                onClick={() => goTo(".")}
+                aria-label={locale === "ar" ? "مجلد المستخدم" : "User home"}
               >
                 <Home className="size-3.5" />
               </Button>
+              <Button variant="ghost" size="sm" className="h-7 px-2" onClick={() => goTo("/")} aria-label={locale === "ar" ? "جذر نظام الملفات" : "Filesystem root"}><HardDrive className="size-3.5" /><span className="text-xs">/</span></Button>
               {parts.map((part, index) => (
                 <span
                   key={`${index}-${part}`}
@@ -771,7 +790,7 @@ export function FileBrowser({
             )}
             {selectedHost && (
               <p className="text-xs text-muted-foreground">
-                {selectedHost.connection_type === "agent"
+                {usesAgentTransport(selectedHost)
                   ? selectedHost.name + " · Agent File System"
                   : selectedHost.username +
                     "@" +

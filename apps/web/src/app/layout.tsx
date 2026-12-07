@@ -8,19 +8,19 @@ export const metadata: Metadata = {
     default: "Momken Terminal",
     template: "%s · Momken Terminal",
   },
-  description: "A secure workspace for SSH terminals, remote files, databases and infrastructure operations.",
+  description: "A lightweight workspace to connect devices with Connector Agent and manage Docker, tasks and infrastructure monitoring.",
   applicationName: "Momken Terminal",
-  keywords: ["SSH", "terminal", "SFTP", "server management", "MCP", "infrastructure"],
+  keywords: ["Connector Agent", "device management", "Docker", "monitoring", "tasks", "infrastructure"],
   openGraph: {
     title: "Momken Terminal",
-    description: "Your infrastructure, one workspace.",
+    description: "Connect your devices. Manage your infrastructure.",
     type: "website",
     siteName: "Momken Terminal",
   },
   twitter: {
     card: "summary_large_image",
     title: "Momken Terminal",
-    description: "Your infrastructure, one workspace.",
+    description: "Connect your devices. Manage your infrastructure.",
   },
 };
 export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#111827" };
@@ -31,7 +31,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
       <body className="min-h-svh font-sans antialiased">
         <Providers>
           {children}
-          <Toaster position="bottom-right" richColors closeButton />
+          <Toaster position="top-center" richColors closeButton />
         </Providers>
       </body>
     </html>

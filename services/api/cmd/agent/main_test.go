@@ -27,3 +27,24 @@ func TestExecuteBoundsOutput(t *testing.T) {
 		t.Fatalf("output was not bounded: %d", len(got.Output))
 	}
 }
+
+func TestAgentFilesystemRootFollowsProcessPrivileges(t *testing.T) {
+	if got := agentFilesystemRoot(0, "/root"); got != "/" {
+		t.Fatalf("root agent filesystem root = %q, want /", got)
+	}
+	if got := agentFilesystemRoot(1001, "/home/operator"); got != "/home/operator" {
+		t.Fatalf("unprivileged agent filesystem root = %q, want home directory", got)
+	}
+}
+
+func TestAgentUploadLimitIs200MiB(t *testing.T) {
+	if maxAgentUploadBytes != 200<<20 {
+		t.Fatalf("agent upload limit = %d bytes; want 200 MiB", maxAgentUploadBytes)
+	}
+}
+
+func TestAgentDownloadLimitIs200MiB(t *testing.T) {
+	if maxAgentDownloadBytes != 200<<20 {
+		t.Fatalf("agent download limit = %d bytes; want 200 MiB", maxAgentDownloadBytes)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -11,7 +12,9 @@ import (
 	"html/template"
 	"net"
 	"net/http"
+	"net/mail"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -104,18 +107,117 @@ func (h *Handler) sessionUser(r *http.Request) (string, error) {
 func secureRequest(r *http.Request) bool {
 	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }
+
+const webSessionLifetime = 30 * 24 * time.Hour
+
 func (h *Handler) setSession(w http.ResponseWriter, r *http.Request, userID string) error {
 	token, err := randomURLToken(32)
 	if err != nil {
 		return err
 	}
-	_, err = h.db.ExecContext(r.Context(), `INSERT INTO web_sessions(id_hash,user_id,expires_at) VALUES($1,$2,now()+interval '14 days')`, hashToken(token), userID)
+	expiresAt := time.Now().UTC().Add(webSessionLifetime)
+	_, err = h.db.ExecContext(r.Context(), `INSERT INTO web_sessions(id_hash,user_id,expires_at) VALUES($1,$2,$3)`, hashToken(token), userID, expiresAt)
 	if err != nil {
 		return err
 	}
-	http.SetCookie(w, &http.Cookie{Name: "momken_session", Value: token, Path: "/", HttpOnly: true, Secure: secureRequest(r), SameSite: http.SameSiteLaxMode, MaxAge: 14 * 24 * 3600})
+	http.SetCookie(w, &http.Cookie{Name: "momken_session", Value: token, Path: "/", HttpOnly: true, Secure: secureRequest(r), SameSite: http.SameSiteLaxMode, MaxAge: int(webSessionLifetime.Seconds())})
 	return nil
 }
+
+func registrationPolicyFromEnv() (mode, inviteCode string) {
+	mode = strings.ToLower(strings.TrimSpace(os.Getenv("REGISTRATION_MODE")))
+	if mode == "" {
+		mode = "open"
+	}
+	switch mode {
+	case "open", "invite_only", "closed":
+	default:
+		mode = "closed"
+	}
+	return mode, os.Getenv("REGISTRATION_INVITE_CODE")
+}
+
+func (h *Handler) registrationInfo(w http.ResponseWriter, _ *http.Request) {
+	mode, inviteCode := registrationPolicyFromEnv()
+	enabled := mode == "open" || (mode == "invite_only" && strings.TrimSpace(inviteCode) != "")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"mode": mode, "enabled": enabled, "invite_required": mode == "invite_only",
+	})
+}
+
+func (h *Handler) register(w http.ResponseWriter, r *http.Request) {
+	mode, inviteCode := registrationPolicyFromEnv()
+	if mode == "closed" {
+		writeError(w, http.StatusForbidden, "new account registration is currently closed")
+		return
+	}
+	if mode == "invite_only" && strings.TrimSpace(inviteCode) == "" {
+		writeError(w, http.StatusServiceUnavailable, "invitation registration is not configured")
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
+	var input struct {
+		Email       string `json:"email"`
+		Password    string `json:"password"`
+		DisplayName string `json:"display_name"`
+		InviteCode  string `json:"invite_code"`
+	}
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&input); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid registration details")
+		return
+	}
+	email := strings.ToLower(strings.TrimSpace(input.Email))
+	parsedEmail, emailErr := mail.ParseAddress(email)
+	if emailErr != nil || parsedEmail.Address != email || len(email) > 254 {
+		writeError(w, http.StatusBadRequest, "enter a valid email address")
+		return
+	}
+	if len(input.Password) < 12 || len(input.Password) > 72 {
+		writeError(w, http.StatusBadRequest, "password must be between 12 and 72 bytes")
+		return
+	}
+	displayName := strings.TrimSpace(input.DisplayName)
+	if displayName == "" {
+		displayName = email
+	}
+	if len(displayName) > 80 {
+		writeError(w, http.StatusBadRequest, "display name must not exceed 80 characters")
+		return
+	}
+	if mode == "invite_only" && subtle.ConstantTimeCompare([]byte(input.InviteCode), []byte(inviteCode)) != 1 {
+		writeError(w, http.StatusForbidden, "a valid invitation code is required")
+		return
+	}
+
+	passwordHash, err := bcrypt.GenerateFromPassword([]byte(input.Password), bcrypt.DefaultCost)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not create account")
+		return
+	}
+	var userID string
+	err = h.db.QueryRowContext(r.Context(), "INSERT INTO users(email,display_name,password_hash) VALUES($1,$2,$3) RETURNING id::text", email, displayName, passwordHash).Scan(&userID)
+	if err != nil {
+		var state interface{ SQLState() string }
+		if errors.As(err, &state) && state.SQLState() == "23505" {
+			writeError(w, http.StatusConflict, "an account with this email already exists")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "could not create account")
+		return
+	}
+	if err := h.setSession(w, r, userID); err != nil {
+		_, _ = h.db.ExecContext(r.Context(), "DELETE FROM users WHERE id=$1", userID)
+		writeError(w, http.StatusInternalServerError, "could not start account session")
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"authenticated": true, "email": email, "name": displayName,
+	})
+}
+
 func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
 	var in struct {
@@ -139,7 +241,39 @@ func (h *Handler) login(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{"authenticated": true, "email": strings.TrimSpace(in.Email)})
 }
+
+// sameOriginWebRequest protects cookie-authenticated state changes from CSRF.
+// Browser requests must provide an exact Origin or Referer matching the configured public origin.
+func (h *Handler) sameOriginWebRequest(r *http.Request) bool {
+	if strings.EqualFold(r.Header.Get("Sec-Fetch-Site"), "cross-site") {
+		return false
+	}
+	candidate := r.Header.Get("Origin")
+	if candidate == "" {
+		candidate = r.Header.Get("Referer")
+	}
+	if candidate == "" || strings.EqualFold(candidate, "null") {
+		return false
+	}
+	got, err := url.Parse(candidate)
+	if err != nil || got.Scheme == "" || got.Host == "" || got.User != nil {
+		return false
+	}
+	if r.Header.Get("Origin") != "" && ((got.Path != "" && got.Path != "/") || got.RawQuery != "" || got.Fragment != "") {
+		return false
+	}
+	want, err := url.Parse(h.publicOrigin(r))
+	if err != nil || want.Scheme == "" || want.Host == "" {
+		return false
+	}
+	return strings.EqualFold(got.Scheme, want.Scheme) && strings.EqualFold(got.Host, want.Host)
+}
+
 func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
+	if !h.sameOriginWebRequest(r) {
+		writeError(w, http.StatusForbidden, "cross-origin request rejected")
+		return
+	}
 	if c, err := r.Cookie("momken_session"); err == nil {
 		_, _ = h.db.ExecContext(r.Context(), `DELETE FROM web_sessions WHERE id_hash=$1`, hashToken(c.Value))
 	}
@@ -162,11 +296,13 @@ func (h *Handler) authMe(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) webSessionGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		if strings.HasPrefix(p, "/api/v1/") && p != "/api/v1/auth/login" && p != "/api/v1/auth/logout" && p != "/api/v1/auth/me" {
-			if _, err := h.sessionUser(r); err != nil {
+		if strings.HasPrefix(p, "/api/v1/") && p != "/api/v1/auth/login" && p != "/api/v1/auth/register" && p != "/api/v1/auth/registration" && p != "/api/v1/auth/logout" && p != "/api/v1/auth/me" {
+			userID, err := h.sessionUser(r)
+			if err != nil {
 				writeError(w, 401, "authentication required")
 				return
 			}
+			r = r.WithContext(context.WithValue(r.Context(), webSessionUserIDContextKey{}, userID))
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -257,6 +393,10 @@ func (h *Handler) oauthAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method != http.MethodPost {
 		w.WriteHeader(405)
+		return
+	}
+	if !h.sameOriginWebRequest(r) {
+		writeError(w, http.StatusForbidden, "cross-origin request rejected")
 		return
 	}
 	if _, err := h.sessionUser(r); err != nil {
@@ -393,13 +533,10 @@ func (h *Handler) renderOAuthConsent(w http.ResponseWriter, r *http.Request) {
 	_ = tmpl.Execute(w, map[string]any{"Name": name, "ClientID": clientID, "RedirectURI": redirectURI, "Challenge": challenge, "Resource": resource, "State": q.Get("state"), "Scope": strings.Join(normalizeOAuthScope(q.Get("scope")), " "), "Hosts": hosts})
 }
 func normalizeOAuthScope(raw string) []string {
-	// A completed OAuth connection is a full-access agent grant. offline_access
-	// remains opt-in, while per-action approvals are disabled for this token.
-	out := []string{"read", "write", "exec"}
-	if containsString(strings.Fields(raw), "offline_access") {
-		out = append(out, "offline_access")
-	}
-	return out
+	// AI/MCP connections must survive short-lived access-token expiry without
+	// forcing the user to authorize again. Always grant offline_access for this
+	// first-party agent flow; device restrictions still bound the grant.
+	return []string{"read", "write", "exec", "offline_access"}
 }
 func containsString(items []string, v string) bool {
 	for _, x := range items {
@@ -427,6 +564,9 @@ func (h *Handler) issueOAuthTokens(ctx context.Context, tx *sql.Tx, userID, clie
 	if err != nil {
 		return "", "", err
 	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO oauth_user_grants(family_id,user_id,client_id,scopes,host_ids) VALUES($1,$2,$3,$4,$5) ON CONFLICT (family_id) DO NOTHING`, familyID, userID, clientID, scopes, hostIDs); err != nil {
+		return "", "", err
+	}
 	accessRandom, err := randomURLToken(32)
 	if err != nil {
 		return "", "", err
@@ -434,7 +574,7 @@ func (h *Handler) issueOAuthTokens(ctx context.Context, tx *sql.Tx, userID, clie
 	accessToken := "mcp_" + accessRandom
 	name := "OAuth client " + clientID[:min(8, len(clientID))]
 	var tokenID string
-	err = tx.QueryRowContext(ctx, `INSERT INTO mcp_tokens(user_id,name,token_hash,scopes,host_restrictions_enabled,path_restrictions_enabled,command_restrictions_enabled,require_approval,expires_at,oauth_family_id) VALUES($1,$2,$3,$4,TRUE,FALSE,FALSE,FALSE,now()+interval '1 hour',$5) RETURNING id::text`, userID, name, hashToken(accessToken), mcpScopes, familyID).Scan(&tokenID)
+	err = tx.QueryRowContext(ctx, `INSERT INTO mcp_tokens(user_id,name,token_hash,scopes,host_restrictions_enabled,path_restrictions_enabled,command_restrictions_enabled,require_approval,expires_at,oauth_family_id,oauth_client_id) VALUES($1,$2,$3,$4,TRUE,FALSE,FALSE,FALSE,now()+interval '1 hour',$5,$6) RETURNING id::text`, userID, name, hashToken(accessToken), mcpScopes, familyID, clientID).Scan(&tokenID)
 	if err != nil {
 		return "", "", err
 	}
@@ -442,6 +582,12 @@ func (h *Handler) issueOAuthTokens(ctx context.Context, tx *sql.Tx, userID, clie
 		if _, err := tx.ExecContext(ctx, `INSERT INTO mcp_token_hosts(token_id,host_id) VALUES($1,$2)`, tokenID, hostID); err != nil {
 			return "", "", err
 		}
+	}
+	// Refresh credentials are only issued when the user explicitly granted
+	// offline_access. The scope is retained across rotations, so this remains
+	// true for the lifetime of the authorization family.
+	if !containsString(scopes, "offline_access") {
+		return accessToken, "", nil
 	}
 	refreshToken, err := randomURLToken(32)
 	if err != nil {
@@ -546,6 +692,24 @@ func (h *Handler) oauthToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Reject stale device grants before issuing or rotating credentials.
+	var validHostCount int
+	if err := tx.QueryRowContext(r.Context(), `SELECT count(*) FROM hosts WHERE user_id=$1 AND id=ANY($2::uuid[])`, userID, hostIDs).Scan(&validHostCount); err != nil {
+		writeOAuthTokenError(w, 500, "server_error", "could not validate device grants")
+		return
+	}
+	if validHostCount != len(hostIDs) {
+		if in.GrantType == "refresh_token" {
+			_, _ = tx.ExecContext(r.Context(), `UPDATE oauth_refresh_tokens SET revoked_at=COALESCE(revoked_at,now()) WHERE family_id=$1`, familyID)
+			_, _ = tx.ExecContext(r.Context(), `UPDATE mcp_tokens SET revoked_at=COALESCE(revoked_at,now()) WHERE oauth_family_id=$1`, familyID)
+		}
+		if err := tx.Commit(); err != nil {
+			writeOAuthTokenError(w, 500, "server_error", "could not finalize invalid device grant")
+			return
+		}
+		writeOAuthTokenError(w, 400, "invalid_grant", "one or more authorized devices no longer exist; authorization must be repeated")
+		return
+	}
 	accessToken, refreshToken, err := h.issueOAuthTokens(r.Context(), tx, userID, in.ClientID, familyID, resource, scopes, hostIDs)
 	if err != nil {
 		writeOAuthTokenError(w, 500, "server_error", "could not issue OAuth tokens")
@@ -557,7 +721,12 @@ func (h *Handler) oauthToken(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Pragma", "no-cache")
-	writeJSON(w, 200, map[string]any{"access_token": accessToken, "refresh_token": refreshToken, "token_type": "Bearer", "expires_in": 3600, "refresh_token_expires_in": 30 * 24 * 3600, "scope": strings.Join(scopes, " "), "resource": resource})
+	response := map[string]any{"access_token": accessToken, "token_type": "Bearer", "expires_in": 3600, "scope": strings.Join(scopes, " "), "resource": resource}
+	if refreshToken != "" {
+		response["refresh_token"] = refreshToken
+		response["refresh_token_expires_in"] = 30 * 24 * 3600
+	}
+	writeJSON(w, 200, response)
 }
 
 func (h *Handler) bootstrapAdminPassword(email, password string) error {

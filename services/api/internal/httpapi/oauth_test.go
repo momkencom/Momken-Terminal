@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -63,7 +64,7 @@ func TestOAuthMetadataAdvertisesRefreshTokensAndOfflineAccess(t *testing.T) {
 }
 
 func TestNormalizeOAuthScopeDefaultsEveryAIClientToFullAccess(t *testing.T) {
-	got := normalizeOAuthScope("offline_access read")
+	got := normalizeOAuthScope("read write exec")
 	for _, scope := range []string{"read", "write", "exec", "offline_access"} {
 		if !containsString(got, scope) {
 			t.Fatalf("new AI agent connection must include %q, got %v", scope, got)
@@ -93,5 +94,63 @@ func TestOAuthRegisterInputAcceptsStandardDynamicRegistrationMetadata(t *testing
 	}
 	if input.TokenEndpointAuthMethod != "none" || !containsString(input.GrantTypes, "refresh_token") || input.ApplicationType != "web" {
 		t.Fatalf("OAuth registration metadata was not decoded: %+v", input)
+	}
+}
+
+func TestSameOriginWebRequestRequiresTrustedOriginOrReferer(t *testing.T) {
+	h := &Handler{mcpPublicOrigin: "https://terminal.example"}
+	tests := []struct {
+		name, origin, referer, fetchSite string
+		want                             bool
+	}{
+		{name: "matching origin", origin: "https://terminal.example", want: true},
+		{name: "matching referer", referer: "https://terminal.example/settings", want: true},
+		{name: "cross origin", origin: "https://attacker.example", want: false},
+		{name: "null origin", origin: "null", want: false},
+		{name: "missing origin evidence", want: false},
+		{name: "cross site fetch", origin: "https://terminal.example", fetchSite: "cross-site", want: false},
+		{name: "origin with credentials", origin: "https://user@terminal.example", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := httptest.NewRequest("POST", "http://127.0.0.1:8081/api/v1/auth/logout", nil)
+			if tt.origin != "" {
+				r.Header.Set("Origin", tt.origin)
+			}
+			if tt.referer != "" {
+				r.Header.Set("Referer", tt.referer)
+			}
+			if tt.fetchSite != "" {
+				r.Header.Set("Sec-Fetch-Site", tt.fetchSite)
+			}
+			if got := h.sameOriginWebRequest(r); got != tt.want {
+				t.Fatalf("sameOriginWebRequest()=%v want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCookieAuthenticatedStateChangesRejectCrossOriginRequests(t *testing.T) {
+	h := &Handler{mcpPublicOrigin: "https://terminal.example"}
+	tests := []struct {
+		name    string
+		handler http.HandlerFunc
+		path    string
+	}{
+		{name: "logout", handler: h.logout, path: "/api/v1/auth/logout"},
+		{name: "OAuth consent", handler: h.oauthAuthorize, path: "/oauth/authorize"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := httptest.NewRequest("POST", tt.path, strings.NewReader("approve=yes"))
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			r.Header.Set("Origin", "https://attacker.example")
+			r.AddCookie(&http.Cookie{Name: "momken_session", Value: "not-a-real-session"})
+			w := httptest.NewRecorder()
+			tt.handler(w, r)
+			if w.Code != http.StatusForbidden {
+				t.Fatalf("cross-origin request status=%d, want %d; body=%s", w.Code, http.StatusForbidden, w.Body.String())
+			}
+		})
 	}
 }

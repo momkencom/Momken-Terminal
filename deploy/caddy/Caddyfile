@@ -10,7 +10,19 @@ terminal.momken.com {
         Referrer-Policy "strict-origin-when-cross-origin"
     }
 
-    reverse_proxy 127.0.0.1:3001
+    # MCP Streamable HTTP must bypass the Next.js rewrite proxy. Direct
+    # proxying preserves request/response streaming and avoids ECONNRESET.
+    @mcp path /mcp
+    handle @mcp {
+        reverse_proxy 127.0.0.1:8082 {
+            header_up Host terminal.momken.com
+            flush_interval -1
+        }
+    }
+
+    handle {
+        reverse_proxy 127.0.0.1:3001
+    }
 }
 
 droid.momken.com {
@@ -28,4 +40,153 @@ droid.momken.com {
         reverse_proxy 127.0.0.1:8092
     }
     respond 404
+}
+
+dev.terminal.momken.com {
+    encode zstd gzip
+
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "strict-origin-when-cross-origin"
+    }
+
+    # Block sensitive paths before dispatching to either development service.
+    @sensitive path /.env* /.git* /config* /vendor* /cgi-bin* /phpmyadmin* /wp-*
+    handle @sensitive {
+        respond 404
+    }
+
+    # Route API and protocol endpoints straight to the local Go development API.
+    @backend_api path /api/v1 /api/v1/*
+    handle @backend_api {
+        reverse_proxy 127.0.0.1:8081
+    }
+
+    @agent_api path /agent /agent/*
+    handle @agent_api {
+        reverse_proxy 127.0.0.1:8081
+    }
+
+    @downloads path /d /d/*
+    handle @downloads {
+        reverse_proxy 127.0.0.1:8081
+    }
+
+    @mcp path /mcp
+    handle @mcp {
+        reverse_proxy 127.0.0.1:8081
+    }
+
+    @oauth path /oauth /oauth/*
+    handle @oauth {
+        reverse_proxy 127.0.0.1:8081
+    }
+
+    @oauth_metadata path /.well-known/*
+    handle @oauth_metadata {
+        reverse_proxy 127.0.0.1:8081
+    }
+
+    @api_health path /healthz
+    handle @api_health {
+        reverse_proxy 127.0.0.1:8081
+    }
+
+    # Everything else, including /api/demo-login and Next.js HMR, belongs to Next.
+    handle {
+        reverse_proxy 127.0.0.1:3000
+    }
+}
+
+dev.phone.momken.com {
+    encode zstd gzip
+
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        X-Frame-Options "DENY"
+        Permissions-Policy "camera=(), microphone=(), geolocation=()"
+    }
+
+    @sensitive path /.env* /.git* /config* /vendor* /cgi-bin* /phpmyadmin* /wp-*
+    handle @sensitive {
+        respond 404
+    }
+
+    @phone_backend path /mcp /agent /agent/* /screenstream /screenstream/* /device /device/* /console/login /console/logout /auth /auth/* /oauth /oauth/* /.well-known/* /healthz
+    handle @phone_backend {
+        reverse_proxy 127.0.0.1:8775
+    }
+
+    handle {
+        reverse_proxy 127.0.0.1:3015
+    }
+}
+
+# Momken Lab — isolated Agent Browser workspace.
+lab.momken.com {
+    encode zstd gzip
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        X-Frame-Options "DENY"
+    }
+
+    @sensitive path /.env* /.git* /config* /vendor* /cgi-bin* /phpmyadmin* /wp-*
+    respond @sensitive 404
+
+    reverse_proxy 127.0.0.1:7777
+}
+
+data.health.momken.com {
+    encode zstd gzip
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        X-Frame-Options "DENY"
+        Permissions-Policy "camera=(), microphone=(), geolocation=()"
+        Content-Security-Policy "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'"
+    }
+    @sensitive path /.env* /.git* /config* /vendor* /cgi-bin* /phpmyadmin* /wp-*
+    handle @sensitive {
+        respond 404
+    }
+    @api path /api/* /healthz
+    handle @api {
+        reverse_proxy 127.0.0.1:8096
+    }
+    handle {
+        reverse_proxy 127.0.0.1:8097
+    }
+}
+
+# Momken Health marketing website (static Vite build).
+health.momken.com {
+    encode zstd gzip
+    header {
+        Strict-Transport-Security "max-age=31536000"
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        X-Frame-Options "DENY"
+        Permissions-Policy "camera=(), microphone=(), geolocation=()"
+        Content-Security-Policy "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; style-src 'self' https://fonts.googleapis.com; script-src 'self'; img-src 'self' data:; font-src 'self' https://fonts.gstatic.com data:; connect-src 'self'"
+    }
+
+    route {
+        @sensitive path_regexp sensitive ^/(?:\.env|\.git|config|vendor|cgi-bin|phpmyadmin|wp-)
+        handle @sensitive {
+            respond 404
+        }
+
+        @assets path /assets/*
+        header @assets Cache-Control "public, max-age=31536000, immutable"
+
+        root * /srv/momken-health
+        try_files {path} /index.html
+        file_server
+    }
 }

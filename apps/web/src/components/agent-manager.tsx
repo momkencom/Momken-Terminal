@@ -19,7 +19,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Field, FieldLabel } from "@/components/ui/field";
 import {
   Empty,
@@ -29,20 +29,25 @@ import {
   EmptyTitle,
 } from "@/components/ui/empty";
 import { ConfirmActionDialog } from "@/components/confirm-action-dialog";
+import { getAgentEnrollmentPayload, getSSHEnrollmentCandidates } from "@/lib/device-connections";
 
-type Props = { locale: "ar" | "en" };
-type Enrollment = { code: string; expires_in: number; server_url: string };
+type Props = { locale: "ar" | "en"; initialHostID?: string; onAddSSHDevice: () => void };
+type Enrollment = { code: string; expires_in: number; server_url: string; host_id?: string };
 type AgentDevice = {
   id: string;
   name: string;
-  connection_type: string;
+  connection_type: "ssh" | "agent" | "hybrid";
   agent_online: boolean;
   agent_last_seen_at?: string;
+  hostname?: string;
+  port?: number;
+  auth_type?: string;
 };
 
-export function AgentManager({ locale }: Props) {
+export function AgentManager({ locale, initialHostID = "", onAddSSHDevice }: Props) {
   const ar = locale === "ar";
-  const [name, setName] = useState("");
+  const [selectedHostID, setSelectedHostID] = useState(initialHostID);
+  const [sshHosts, setSSHHosts] = useState<AgentDevice[]>([]);
   const [busy, setBusy] = useState(false);
   const [enrollment, setEnrollment] = useState<Enrollment | null>(null);
   const [devices, setDevices] = useState<AgentDevice[]>([]);
@@ -54,7 +59,8 @@ export function AgentManager({ locale }: Props) {
       const response = await fetch("/api/v1/hosts", { cache: "no-store" });
       if (!response.ok) throw new Error("Could not load devices");
       const items = (await response.json()) as AgentDevice[];
-      setDevices(items.filter((item) => item.connection_type === "agent"));
+      setDevices(items.filter((item) => item.connection_type === "agent" || item.connection_type === "hybrid"));
+      setSSHHosts(getSSHEnrollmentCandidates(items));
     } catch (error) {
       toast.error(
         error instanceof Error ? error.message : "Could not load devices",
@@ -66,18 +72,20 @@ export function AgentManager({ locale }: Props) {
   useEffect(() => {
     void Promise.resolve().then(() => refreshDevices());
   }, [refreshDevices]);
+  const serverURL = enrollment?.server_url.replace(/\/+$/, "") ?? "";
   const command = enrollment
-    ? `ARCH=$(uname -m); case "$ARCH" in x86_64) AGENT_ARCH=amd64 ;; aarch64|arm64) AGENT_ARCH=arm64 ;; *) echo "Unsupported architecture: $ARCH"; exit 1 ;; esac; curl -fsSL https://terminal.momken.com/downloads/momken-terminal-agent-linux-$AGENT_ARCH -o momken-terminal-agent && chmod +x momken-terminal-agent && ./momken-terminal-agent enroll --server https://terminal.momken.com --code ${enrollment.code} && ./momken-terminal-agent run`
+    ? `curl -fsSL ${serverURL}/install.sh | sudo bash -s -- --token ${enrollment.code}`
     : "";
 
   async function createEnrollment() {
-    if (!name.trim()) return;
+    const target = getAgentEnrollmentPayload(selectedHostID);
+    if (!target) return;
     setBusy(true);
     try {
       const response = await fetch("/api/v1/agents/enrollments", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: name.trim() }),
+        body: JSON.stringify(target),
       });
       const body = (await response.json()) as Enrollment & { error?: string };
       if (!response.ok)
@@ -142,37 +150,57 @@ export function AgentManager({ locale }: Props) {
           </CardTitle>
           <CardDescription>
             {ar
-              ? "أنشئ رمز ربط صالحاً لعشر دقائق ويُستخدم مرة واحدة فقط."
-              : "Create a one-time enrollment code valid for 10 minutes."}
+              ? "أضف الخادم عبر SSH أولاً، ثم اربط Agent بهوية الجهاز نفسها دون إنشاء جهاز مكرر."
+              : "Save the server over SSH first, then attach Agent to that same device identity."}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
-          <Field>
-            <FieldLabel htmlFor="agent-device-name">
-              {ar ? "اسم الجهاز" : "Device name"}
-            </FieldLabel>
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <Input
-                id="agent-device-name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder={ar ? "مثال: خادم المكتب" : "e.g. Office server"}
-                maxLength={100}
-              />
-              <Button
-                onClick={() => void createEnrollment()}
-                disabled={busy || !name.trim()}
-              >
-                {busy
-                  ? ar
-                    ? "جارٍ الإنشاء…"
-                    : "Creating…"
-                  : ar
-                    ? "إنشاء رمز الربط"
-                    : "Generate enrollment"}
+          {loadingDevices ? (
+            <p className="text-sm text-muted-foreground">
+              {ar ? "جارٍ تحميل خوادم SSH المحفوظة…" : "Loading saved SSH servers…"}
+            </p>
+          ) : sshHosts.length === 0 ? (
+            <Empty className="border border-dashed py-6">
+              <EmptyHeader>
+                <EmptyMedia variant="icon"><Laptop /></EmptyMedia>
+                <EmptyTitle>{ar ? "لا يوجد خادم SSH بعد" : "No SSH server saved yet"}</EmptyTitle>
+                <EmptyDescription>
+                  {ar
+                    ? "أضف عنوان الخادم والمنفذ واسم المستخدم وكلمة المرور أو المفتاح الخاص أولاً."
+                    : "First add the server address, SSH port, username, and password or private key."}
+                </EmptyDescription>
+              </EmptyHeader>
+              <Button onClick={onAddSSHDevice}>
+                {ar ? "إضافة خادم SSH" : "Add SSH server"}
               </Button>
-            </div>
-          </Field>
+            </Empty>
+          ) : (
+            <>
+              <Field>
+                <FieldLabel>{ar ? "اختر خادم SSH لربط Agent به" : "Choose the SSH server to attach Agent to"}</FieldLabel>
+                <Select value={selectedHostID} onValueChange={(value) => setSelectedHostID(value ?? "")}>
+                  <SelectTrigger>
+                    <SelectValue placeholder={ar ? "اختر خادماً محفوظاً" : "Select a saved SSH server"} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {sshHosts.map((host) => (
+                      <SelectItem key={host.id} value={host.id}>{host.name} — {host.hostname}:{host.port}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-xs text-muted-foreground">
+                  {ar ? "رمز الربط صالح لعشر دقائق ويُستخدم مرة واحدة." : "The enrollment code expires in 10 minutes and can be used once."}
+                </p>
+                <Button onClick={() => void createEnrollment()} disabled={busy || !sshHosts.some((host) => host.id === selectedHostID)}>
+                  {busy
+                    ? (ar ? "جارٍ الإنشاء…" : "Creating…")
+                    : (ar ? "إنشاء رابط تثبيت Agent" : "Generate Agent install link")}
+                </Button>
+              </div>
+            </>
+          )}
         </CardContent>
       </Card>
       {enrollment && (
@@ -343,8 +371,8 @@ export function AgentManager({ locale }: Props) {
         title={ar ? "إلغاء اعتماد الجهاز؟" : "Revoke device access?"}
         description={
           ar
-            ? "سيتم إلغاء اعتماد هذا الجهاز وفصل وكيله. لا يمكن التراجع عن ذلك."
-            : "This revokes the device credential and disconnects its Agent. This cannot be undone."
+            ? "سيتم فصل قناة Agent فقط. إذا كان الجهاز هجيناً فستبقى هوية SSH والاتصال الاحتياطي كما هما."
+            : "Only the Agent channel is revoked. For a hybrid device, its SSH identity and fallback remain intact."
         }
         cancelLabel={ar ? "إلغاء" : "Cancel"}
         confirmLabel={ar ? "إلغاء الاعتماد" : "Revoke device"}

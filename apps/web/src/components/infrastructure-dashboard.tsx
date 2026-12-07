@@ -7,6 +7,7 @@ import {
   ArrowUpLeft,
   ArrowUpRight,
   Cloud,
+  KeyRound,
   Folder,
   Plus,
   Server,
@@ -41,7 +42,7 @@ import {
 import { getDashboardSummary } from "@/lib/dashboard-summary";
 import { MonitoringHistoryCharts } from "@/components/monitoring-history-charts";
 import { filterMonitoringRows } from "@/lib/monitoring-filters";
-import { resolveMonitorHostID } from "@/lib/monitoring-selection";
+import { getMonitoringHosts, resolveMonitorHostID } from "@/lib/monitoring-selection";
 import { getHostStatus } from "@/lib/host-status";
 
 type Host = {
@@ -50,7 +51,7 @@ type Host = {
   hostname: string;
   port: number;
   username: string;
-  connection_type?: "ssh" | "agent";
+  connection_type?: "ssh" | "agent" | "hybrid";
   agent_online?: boolean;
   created_at: string;
 };
@@ -75,7 +76,7 @@ type Props = {
   loading: boolean;
   online: boolean;
   locale: "ar" | "en";
-  onNavigate: (section: "hosts" | "terminal" | "files" | "agents") => void;
+  onNavigate: (section: "hosts" | "terminal" | "files" | "agents" | "connect") => void;
   onAddHost: () => void;
 };
 
@@ -89,9 +90,9 @@ export function InfrastructureDashboard({
 }: Props) {
   const ar = locale === "ar";
   const summary = getDashboardSummary(hosts);
-  const sshHosts = hosts.filter((host) => host.connection_type !== "agent");
+  const monitoringHosts = getMonitoringHosts(hosts);
   const [monitorHostID, setMonitorHostID] = useState("");
-  const activeMonitorHostID = resolveMonitorHostID(sshHosts, monitorHostID);
+  const activeMonitorHostID = resolveMonitorHostID(monitoringHosts, monitorHostID);
   const [eventsConnected, setEventsConnected] = useState(false);
   const previousJobStates = useRef<Record<string, string>>({});
   const previousAlertKeys = useRef<Set<string> | null>(null);
@@ -371,7 +372,7 @@ export function InfrastructureDashboard({
                           {status !== "saved" && <span className={`size-1.5 rounded-full ${status === "online" ? "bg-emerald-500" : "bg-amber-500"}`} />}
                           {status === "online" ? (ar ? "متصل" : "Online") : status === "offline" ? (ar ? "غير متصل" : "Offline") : (ar ? "محفوظ" : "Saved")}
                         </Badge>
-                        <span className="text-[10px] text-muted-foreground">{agent ? "Agent" : "SSH"}</span>
+                        <span className="text-[10px] text-muted-foreground">{host.connection_type === "hybrid" ? "SSH + Agent" : agent ? "Agent" : "SSH"}</span>
                       </span>
                     </div>
                   );
@@ -386,7 +387,7 @@ export function InfrastructureDashboard({
                       const status = getHostStatus(host);
                       return <TableRow key={host.id}>
                         <TableCell className="ps-5"><div className="flex min-w-40 items-center gap-3"><span className="grid size-8 shrink-0 place-items-center rounded-lg border bg-muted/40">{agent ? <Cloud className="size-4 text-muted-foreground" /> : <Server className="size-4 text-muted-foreground" />}</span><span className="min-w-0"><span className="block truncate text-sm font-medium">{host.name}</span><span className="block truncate font-mono text-[11px] text-muted-foreground">{agent ? "Outbound Agent" : `${host.hostname}:${host.port}`}</span></span></div></TableCell>
-                        <TableCell><Badge variant="outline">{agent ? "Agent" : "SSH"}</Badge></TableCell>
+                        <TableCell><Badge variant="outline">{host.connection_type === "hybrid" ? "SSH + Agent" : agent ? "Agent" : "SSH"}</Badge></TableCell>
                         <TableCell><Badge variant={status === "online" ? "secondary" : "outline"} className="gap-1">{status !== "saved" && <span className={`size-1.5 rounded-full ${status === "online" ? "bg-emerald-500" : "bg-amber-500"}`} />}{status === "online" ? (ar ? "متصل" : "Online") : status === "offline" ? (ar ? "غير متصل" : "Offline") : (ar ? "محفوظ" : "Saved")}</Badge></TableCell>
                         <TableCell className="pe-5 text-sm text-muted-foreground">{host.username}</TableCell>
                       </TableRow>;
@@ -406,10 +407,11 @@ export function InfrastructureDashboard({
           </CardHeader>
           <CardContent className="space-y-1 p-2">
             {[
-              { id: "hosts" as const, icon: Server, title: ar ? "إدارة الأجهزة" : "Device management", desc: ar ? "الخوادم واتصالات SSH" : "Servers and SSH connections" },
-              { id: "terminal" as const, icon: TerminalSquare, title: ar ? "الطرفية التفاعلية" : "Interactive terminal", desc: ar ? "جلسات SSH مباشرة" : "Live SSH sessions" },
+              { id: "hosts" as const, icon: Server, title: ar ? "إدارة الأجهزة" : "Device management", desc: ar ? "Agent Connector وخوادم SSH/SFTP" : "Agent Connector and SSH/SFTP servers" },
+              { id: "terminal" as const, icon: TerminalSquare, title: ar ? "الطرفية التفاعلية" : "Interactive terminal", desc: ar ? "جلسات SSH وAgent" : "SSH and Agent sessions" },
               { id: "files" as const, icon: Folder, title: ar ? "مدير الملفات" : "File manager", desc: ar ? "تصفح الملفات عن بُعد" : "Browse remote files" },
-              { id: "agents" as const, icon: Cloud, title: ar ? "وكلاء الذكاء الاصطناعي وMCP" : "AI agents & MCP", desc: ar ? "إدارة الوصول والتكاملات" : "Manage access and integrations" },
+              { id: "connect" as const, icon: Cloud, title: ar ? "ربط جهاز عبر Agent" : "Connect an Agent device", desc: ar ? "كود تحقق واحد وربط تلقائي" : "One verification code, automatic enrollment" },
+              { id: "agents" as const, icon: KeyRound, title: ar ? "وصول MCP" : "MCP access", desc: ar ? "إدارة الرموز والصلاحيات والموافقات" : "Manage tokens, scopes and approvals" },
             ].map((item, index) => {
               const Icon = item.icon;
               return <div key={item.id}>
@@ -418,7 +420,7 @@ export function InfrastructureDashboard({
                   <span className="min-w-0 flex-1"><span className="block text-sm font-medium">{item.title}</span><span className="block truncate text-xs text-muted-foreground">{item.desc}</span></span>
                   {ar ? <ArrowUpLeft className="size-4 text-muted-foreground" /> : <ArrowUpRight className="size-4 text-muted-foreground" />}
                 </button>
-                {index !== 3 && <Separator className="mx-3 w-auto" />}
+                {index !== 4 && <Separator className="mx-3 w-auto" />}
               </div>;
             })}
           </CardContent>
@@ -439,7 +441,7 @@ export function InfrastructureDashboard({
         <CardHeader className="gap-3 px-4 sm:px-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-1"><div className="flex items-center gap-2"><Activity className="size-4 text-primary" /><CardTitle>{ar ? "مراقبة موارد الخادم" : "Server resource monitoring"}</CardTitle></div><CardDescription>{ar ? "قياسات مباشرة تتحدث تلقائياً كل 15 ثانية" : "Live measurements automatically refreshed every 15 seconds"}</CardDescription></div>
-            <div className="flex items-center gap-2"><select aria-label={ar ? "اختر الخادم للمراقبة" : "Select server to monitor"} value={activeMonitorHostID} onChange={(event) => { setMonitorHostID(event.target.value); setMonitoring(null); }} className="h-9 max-w-48 rounded-lg border bg-background px-3 text-sm">{sshHosts.length === 0 && <option value="">{ar ? "لا توجد أجهزة SSH" : "No SSH devices"}</option>}{sshHosts.map((host) => <option key={host.id} value={host.id}>{host.name}</option>)}</select><select aria-label={ar ? "الفترة التاريخية" : "History range"} value={historyHours} onChange={(event) => setHistoryHours(Number(event.target.value))} className="h-9 rounded-lg border bg-background px-2 text-xs"><option value={1}>{ar ? "ساعة" : "1 hour"}</option><option value={6}>{ar ? "6 ساعات" : "6 hours"}</option><option value={24}>{ar ? "24 ساعة" : "24 hours"}</option><option value={168}>{ar ? "7 أيام" : "7 days"}</option></select><Badge variant={monitorError ? "destructive" : monitoring ? "secondary" : "outline"}>{monitorLoading ? (ar ? "جارٍ التحديث" : "Refreshing") : monitorError ? (ar ? "غير متاح" : "Unavailable") : monitoring ? (ar ? "مباشر" : "Live") : (ar ? "بانتظار البيانات" : "Waiting")}</Badge></div>
+            <div className="flex items-center gap-2"><select aria-label={ar ? "اختر الخادم للمراقبة" : "Select server to monitor"} value={activeMonitorHostID} onChange={(event) => { setMonitorHostID(event.target.value); setMonitoring(null); }} className="h-9 max-w-48 rounded-lg border bg-background px-3 text-sm">{monitoringHosts.length === 0 && <option value="">{ar ? "لا توجد أجهزة مرتبطة" : "No connected devices"}</option>}{monitoringHosts.map((host) => <option key={host.id} value={host.id}>{host.name}</option>)}</select><select aria-label={ar ? "الفترة التاريخية" : "History range"} value={historyHours} onChange={(event) => setHistoryHours(Number(event.target.value))} className="h-9 rounded-lg border bg-background px-2 text-xs"><option value={1}>{ar ? "ساعة" : "1 hour"}</option><option value={6}>{ar ? "6 ساعات" : "6 hours"}</option><option value={24}>{ar ? "24 ساعة" : "24 hours"}</option><option value={168}>{ar ? "7 أيام" : "7 days"}</option></select><Badge variant={monitorError ? "destructive" : monitoring ? "secondary" : "outline"}>{monitorLoading ? (ar ? "جارٍ التحديث" : "Refreshing") : monitorError ? (ar ? "غير متاح" : "Unavailable") : monitoring ? (ar ? "مباشر" : "Live") : (ar ? "بانتظار البيانات" : "Waiting")}</Badge></div>
           </div>
           {lastUpdated && <p className="text-xs text-muted-foreground">{ar ? "آخر تحديث" : "Last update"}: {lastUpdated} · {ar ? "تحديث تلقائي 15 ثانية" : "15s auto refresh"}</p>}
           {monitorError && <p role="alert" className="text-sm text-destructive">{monitorError}</p>}

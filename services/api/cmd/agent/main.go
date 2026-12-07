@@ -97,7 +97,13 @@ func defaultConfigPath() string {
 	d, _ := os.UserConfigDir()
 	return filepath.Join(d, "momken-terminal", "agent.json")
 }
-func client() *http.Client { return &http.Client{Timeout: 75 * time.Second} }
+
+const (
+	maxAgentUploadBytes   int64 = 200 << 20
+	maxAgentDownloadBytes int64 = 200 << 20
+)
+
+func client() *http.Client { return &http.Client{Timeout: 5 * time.Minute} }
 func request(method, url, token string, body any) (*http.Response, error) {
 	var rd io.Reader
 	if body != nil {
@@ -282,6 +288,13 @@ type fsPayload struct {
 	MaxBytes       int64  `json:"max_bytes,omitempty"`
 }
 
+func agentFilesystemRoot(euid int, home string) string {
+	if euid == 0 {
+		return string(os.PathSeparator)
+	}
+	return home
+}
+
 func executeTask(cfg config, c command) result {
 	if c.Kind == "" || c.Kind == "exec" {
 		return execute(c)
@@ -293,14 +306,26 @@ func executeTask(cfg config, c command) result {
 		out.Error = "invalid filesystem task payload"
 		return out
 	}
-	root, err := os.UserHomeDir()
-	if err != nil {
+	home, err := os.UserHomeDir()
+	root := agentFilesystemRoot(os.Geteuid(), home)
+	if err != nil && root == "" {
 		out.ExitCode = -1
-		out.Error = "could not resolve agent home directory"
+		out.Error = "could not resolve agent filesystem root"
 		return out
 	}
-	if p.MaxBytes <= 0 || p.MaxBytes > 8<<20 {
-		p.MaxBytes = 8 << 20
+	if root == "" {
+		out.ExitCode = -1
+		out.Error = "agent filesystem root is unavailable"
+		return out
+	}
+	maxBytes := int64(8 << 20)
+	if c.Kind == "fs_upload" {
+		maxBytes = maxAgentUploadBytes
+	} else if c.Kind == "fs_download" {
+		maxBytes = maxAgentDownloadBytes
+	}
+	if p.MaxBytes <= 0 || p.MaxBytes > maxBytes {
+		p.MaxBytes = maxBytes
 	}
 	var value any
 	switch c.Kind {

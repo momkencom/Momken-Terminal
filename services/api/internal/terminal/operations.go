@@ -15,7 +15,10 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-const MaxRemoteDownload = 100 << 20
+const (
+	MaxRemoteDownload = 200 << 20
+	MaxRemoteUpload   = 200 << 20
+)
 
 func ValidateRemoteName(name string) error {
 	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\\x00") {
@@ -150,19 +153,34 @@ func (m *Manager) UploadFile(ctx context.Context, host HostConfig, remotePath st
 	if err != nil {
 		return err
 	}
-	if clean == "." || clean == "/" {
-		return errors.New("a file name is required")
-	}
 	client, closeFn, err := m.openSFTP(ctx, host)
 	if err != nil {
 		return err
 	}
 	defer closeFn()
+	return uploadToSFTP(client, clean, source)
+}
+
+// UploadFileWithinRoots validates the resolved destination and creates the file
+// through the same SFTP session, avoiding a cross-session path-check/use gap.
+func (m *Manager) UploadFileWithinRoots(ctx context.Context, host HostConfig, remotePath string, source io.Reader, allowedRoots []string) error {
+	client, closeFn, clean, err := m.openAllowedSFTP(ctx, host, remotePath, allowedRoots)
+	if err != nil {
+		return err
+	}
+	defer closeFn()
+	return uploadToSFTP(client, clean, source)
+}
+
+func uploadToSFTP(client *sftp.Client, clean string, source io.Reader) error {
+	if clean == "." || clean == "/" {
+		return errors.New("a file name is required")
+	}
 	file, err := client.OpenFile(clean, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
 	if err != nil {
 		return fmt.Errorf("could not create remote file: %w", err)
 	}
-	written, copyErr := io.Copy(file, io.LimitReader(source, (100<<20)+1))
+	written, copyErr := io.Copy(file, io.LimitReader(source, MaxRemoteUpload+1))
 	closeErr := file.Close()
 	if copyErr != nil {
 		_ = client.Remove(clean)
@@ -172,9 +190,9 @@ func (m *Manager) UploadFile(ctx context.Context, host HostConfig, remotePath st
 		_ = client.Remove(clean)
 		return closeErr
 	}
-	if written > 100<<20 {
+	if written > MaxRemoteUpload {
 		_ = client.Remove(clean)
-		return errors.New("upload exceeds the 100 MiB limit")
+		return errors.New("upload exceeds the 200 MiB limit")
 	}
 	return nil
 }

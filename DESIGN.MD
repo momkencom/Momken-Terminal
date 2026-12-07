@@ -14,10 +14,11 @@ The product should feel like a reliable operator workstation: direct, responsive
 
 ### Primary work areas
 
-1. **Devices** — saved SSH hosts and enrolled outbound-agent devices, host identity, diagnostics and connection status.
-2. **Terminal** — interactive SSH/agent PTY sessions, multiple tabs, session history and port-forwarding controls.
-3. **Files** — remote SFTP/agent file browser, bounded transfers, previews and checksum-guarded text editing.
-4. **AI Agents / MCP** — OAuth and manual token connections, scoped MCP tools, host grants, policies, approvals and audit visibility.
+1. **Devices** — Agent Connector is the primary enrollment path: create a short-lived verification code, run one install/enroll command, and let the outbound Agent register itself. Manual SSH/SFTP is the secondary path for human-operated servers and app sessions.
+2. **Terminal** — full-screen interactive SSH/Agent PTY workspace, multiple tabs, session history, a clear Back action and SSH port-forwarding controls.
+3. **Files** — full-screen remote SFTP/Agent file manager with root/home navigation, breadcrumbs, parent navigation, bounded transfers, previews and checksum-guarded text editing.
+4. **Device operations** — separate selected-device overview, Docker containers, database services and active-process screens.
+5. **AI Agents / MCP** — OAuth and manual token connections, scoped MCP tools, host grants, policies, approvals and audit visibility. AI clients use MCP and the enrolled Agent connector for supported device operations.
 
 Supporting capabilities such as monitoring, resource history, alerts, background jobs, SSH keys and tunnels should be integrated into these work areas rather than creating an uncontrolled collection of top-level modules.
 
@@ -95,19 +96,21 @@ The development deployment currently uses a local API listener on `127.0.0.1:808
 
 A saved SSH host belongs to an owner and contains connection metadata plus encrypted authentication material or a reference to a vault key. Host trust is pinned independently. A changed or missing host key fails closed until an operator verifies and explicitly trusts the expected fingerprint.
 
-An enrolled agent device uses a device-specific credential. Enrollment codes are short-lived and single-use; device credentials are not returned by list APIs. Agent operations must remain bounded and scoped to the enrolled device's permitted filesystem and process capabilities.
+An enrolled agent device uses a device-specific credential. Enrollment codes are short-lived and single-use; device credentials are not returned by list APIs. Agent Connector is the default device onboarding path and the enrollment/install command must use the current environment's configured API origin, never a hard-coded production URL.
 
-SSH hosts and outbound-agent devices may share UI concepts, but their transport, capabilities and limits are not identical. Keep those differences explicit in API contracts and UI copy.
+The Agent filesystem root is the running process user's home directory by default. When the Agent is deliberately installed and run as root, its allowed filesystem root becomes /; normal OS permissions still apply and symbolic links remain rejected by the Agent filesystem layer. A non-root Agent must not claim access to system-wide paths.
+
+Manual SSH/SFTP is the secondary human-operated connection path. SSH authentication may use password, private key or a vault key, but those are authentication choices within the same SSH/SFTP connection type—not separate device transports. SSH hosts and outbound-agent devices may share UI concepts, but their transport, capabilities and limits are not identical. Keep those differences explicit in API contracts and UI copy.
 
 ### Terminal sessions and tunnels
 
-Terminal sessions are interactive PTYs backed by a verified SSH connection or an authenticated agent session. Browser disconnection and remote-session termination are distinct lifecycle events. Session recovery behavior is process-local unless durable recovery is explicitly designed and implemented.
+Terminal sessions are interactive PTYs backed by a verified SSH connection or an authenticated agent session. Opening Terminal enters an immersive full-screen workspace with its own Back action; session tabs and connection controls remain touch-friendly. Browser disconnection and remote-session termination are distinct lifecycle events. Session recovery behavior is process-local unless durable recovery is explicitly designed and implemented.
 
 Tunnels are attached to an authenticated terminal session and must close when that session ends. Local and SOCKS listeners should remain loopback-bound by default. Any broader bind requires explicit operator intent and must honor SSH server policy.
 
 ### Files and editor
 
-File operations must preserve the remote account's permissions and use the same trusted host/agent boundary as terminal access. Enforce file-size caps before buffering content. Use safe path normalization and symlink checks. Writes should use optimistic SHA-256 checks and timestamped backups where supported. Do not silently overwrite existing files when the operation contract promises no-overwrite behavior.
+File operations must preserve the remote account's permissions and use the same trusted host/agent boundary as terminal access. The browser file manager is an immersive full-screen workspace with root and home shortcuts, breadcrumbs, folder entry and parent navigation. Root navigation succeeds only when the SSH account or Agent process has the required OS permissions. Enforce file-size caps before buffering content. Use safe path normalization and symlink checks. Writes should use optimistic SHA-256 checks and timestamped backups where supported. Do not silently overwrite existing files when the operation contract promises no-overwrite behavior.
 
 Ephemeral download links are opaque, time-limited and single-use. Store only a token hash; constrain the file path and size; use private storage permissions; atomically consume the link; and remove expired files safely. The implementation has transport-specific transfer ceilings; inspect the code and README before changing or quoting them.
 
@@ -129,7 +132,7 @@ UI checkboxes, hidden controls or client-side filtering are never authorization.
 
 ### Monitoring, jobs and alerts
 
-Monitoring views are projections of real API data. Distinguish current samples, historical samples, stale data and unavailable data. Background jobs need bounded execution, explicit status transitions, retention and output caps. Alerts need deterministic threshold/state semantics and must not be represented as live until the server reports them.
+Monitoring views are projections of real API data. Selected-device overview, Docker, database-service and active-process screens are separate destinations and refresh from the selected device. Docker inventory includes stopped containers; start, stop and restart require explicit confirmation, while logs are bounded and audited. Database services are currently identified from Docker container names/images and expose container lifecycle/log operations; do not present this as a SQL query editor or database credential manager. Process inventory is read-only. Monitoring commands and supported MCP diagnostics must work over both SSH and the outbound Agent transport. Distinguish current samples, historical samples, stale data and unavailable data. Background jobs need bounded execution, explicit status transitions, retention and output caps. Alerts need deterministic threshold/state semantics and must not be represented as live until the server reports them.
 
 Server-sent events may improve freshness, but clients must handle reconnects, heartbeats and fallback refresh without duplicating side effects. Event streams remain authenticated and must not leak data across owners.
 
@@ -173,7 +176,7 @@ Precise, calm, compact and dependable. Operational density is welcome when hiera
 - Typography: IBM Plex Sans Arabic as the primary family with suitable sans fallbacks; monospace for hostnames, commands, keys, hashes and terminal output.
 - Direction: locale-aware RTL for Arabic and LTR for English.
 - Density: compact operator UI; controls generally 32–36px, cards around 12px radius, subtle borders and restrained elevation.
-- Responsive: design from a 360px phone viewport upward. Desktop uses a collapsible sidebar; phones use a fixed, safe-area-aware bottom navigation for Overview, Devices, Terminal and Files, while secondary destinations remain available from the navigation drawer.
+- Responsive: design from a 360px phone viewport upward. Desktop uses a collapsible sidebar; phones use a fixed, safe-area-aware bottom navigation for Overview, Devices, Terminal and Files, while Agent enrollment, MCP access and selected-device operations remain available from the navigation drawer and selected-device quick navigation.
 - Dashboard layout: metric cards use a two-column grid on phones and expand to four columns on wide screens. Recent devices render as compact, touch-friendly list rows on phones and as a data table on larger screens. Use horizontal scrolling only for genuinely dense data tables, not as the default mobile layout.
 - Content width and spacing: keep the main workspace fluid with a readable maximum width; use compact 12–16px mobile gutters and progressively wider desktop gutters. Reserve bottom padding for fixed mobile navigation.
 - Touch and motion: interactive targets should be comfortable for touch, active navigation must be visible without hover, and transitions should remain subtle and respect reduced-motion preferences.
@@ -191,7 +194,9 @@ Use semantic tokens (`background`, `foreground`, `card`, `primary`, `secondary`,
 - Forms: FieldGroup, Field, FieldLabel, FieldDescription, FieldError, Input, Select and Textarea.
 - Overlays: Dialog, Sheet, DropdownMenu, Popover and Tooltip; dialogs require a title and description.
 - Feedback: shared Sonner toaster with success, info, warning and error semantics.
-- Terminal: dedicated high-contrast monospace surface; never show a live indicator until the connection is confirmed.
+- Terminal: dedicated high-contrast monospace surface in a full-screen layout with a persistent Back action; never show a live indicator until the connection is confirmed.
+- Files: full-screen explorer with root/home controls, breadcrumb segments, a parent-directory row, and touch-friendly file actions.
+- Device operations: separate selected-device views for overview, Docker, database services and processes. Container actions require confirmation and clear outcome feedback.
 
 Use the installed components under `apps/web/src/components/ui`. Do not introduce another component library or recreate a shared primitive locally without a compelling, documented reason.
 

@@ -37,7 +37,7 @@ A self-hostable, web-first infrastructure workspace inspired by modern SSH clien
 4. Start the API: `cd services/api && go run ./cmd/api`.
 5. Start the web app: `cd apps/web && npm install && npm run dev`.
 
-The API defaults to `127.0.0.1:8081`; Next.js proxies `/api/*` to it. The current local single-user API is intentionally loopback-only and is not ready for public exposure. Production deployment requires account authentication, TLS, CSRF/origin controls and per-user authorization before binding the API publicly.
+The API defaults to `127.0.0.1:8081`; Next.js proxies `/api/*` to it. The API supports independent individual accounts with PostgreSQL-backed sessions and per-account resource ownership. Keep the API bound to loopback behind the Next.js web application and HTTPS reverse proxy; do not expose port 8081 directly.
 
 ## Checks
 
@@ -128,8 +128,22 @@ Momken Terminal exposes a remote Model Context Protocol server at `/mcp` using t
 | `device_diagnostics` | `read` | DNS/TCP/SSH/host-key/auth diagnostics |
 | `list_files` | `read` | Lists a remote directory over verified SFTP |
 | `read_file` | `read` | Reads UTF-8 text up to 2 MiB and returns SHA-256 |
+| `upload_file` | `write` | Uploads Base64 file content up to 6 MiB; creates new files only and never overwrites |
 | `write_file` | `write` | Writes text with SHA-256 optimistic concurrency and timestamped backup |
 | `run_command` | `exec` | Runs a remote command over verified SSH; max 16 KiB command, 60 seconds and 64 KiB output |
+| `terminal_sessions_list`, `terminal_session_open`, `terminal_session_write`, `terminal_session_read`, `terminal_session_resize`, `terminal_session_close` | `read` / `exec` | Manage owned interactive SSH and Agent terminal sessions |
+| `terminal_tunnels_list`, `terminal_tunnel_create`, `terminal_tunnel_close` | `read` / `exec` | Manage local, remote and SOCKS forwarding attached to interactive SSH sessions |
+| `host_create`, `host_delete` | `write` | Add or remove saved SSH devices; creation encrypts credentials and restricted tokens cannot expand their host scope |
+| `ssh_config_parse`, `ssh_config_export` | `read` | Parse a safe, non-executable OpenSSH config subset and export only authorized saved hosts |
+| `host_security_events` | `read` | Read host-key trust, rotation and connection security history |
+| `ssh_keys_list`, `ssh_keys_create`, `ssh_key_delete`, `ssh_key_install` | `read` / `write` | Manage encrypted SSH key vault entries and install public keys without exposing private key material |
+| `host_key_probe`, `host_key_history` | `read` | Probe presented SSH host keys and review trust/rotation history |
+| `agent_enrollment_create`, `agent_revoke` | `write` | Create one-time Agent enrollment codes and revoke enrolled devices |
+| `mcp_approval_status` | `read` | Read approval requests created by this token; owner decisions remain in the console |
+| `audit_events_list` | `read` | Read recent account or selected-device audit events |
+| `process_list`, `docker_list`, `systemd_services`, `system_metrics`, `monitoring_snapshot`, `monitoring_history`, `resource_alerts` | `read` | Inspect system health, processes, containers, services, monitoring and alerts |
+| `docker_inspect`, `docker_logs`, `systemd_service_show`, `systemd_service_logs` | `read` | Inspect validated Docker and systemd resources without arbitrary shell input |
+| `docker_container_action`, `systemd_service_action` | `exec` | Start, stop or restart validated resources with token approval policy |
 
 ### Connect an MCP client
 
@@ -148,7 +162,7 @@ Use the Streamable HTTP URL and a generated bearer token:
 }
 ```
 
-Set `MCP_PUBLIC_ORIGIN` to the exact public origin of the web app (for local development, `http://127.0.0.1:3000`). Requests with an `Origin` header must match this value; cross-site requests are rejected. The MCP token is generated from the **AI agents & MCP** section. Token administration requires `MCP_ADMIN_KEY` from the server environment; it is not the same as the agent token. Set it to at least 32 random bytes (for example `openssl rand -hex 32`). The UI sends it only in the `X-Momken-Admin-Key` header and does not persist it. Agent tokens are random 256-bit secrets; only SHA-256 hashes are stored, the raw value is shown once, and tokens can be revoked independently.
+Set `MCP_PUBLIC_ORIGIN` to the exact public origin of the web app (for local development, `http://127.0.0.1:3000`). Requests with an `Origin` header must match this value; cross-site requests are rejected. The MCP token is generated from the **AI agents & MCP** section. In the web console, an authenticated individual manages only their own MCP tokens and approvals through their account session. `MCP_ADMIN_KEY` is optional and retained only for headless administrative automation; if used, set at least 32 random bytes (for example `openssl rand -hex 32`). Agent tokens are random 256-bit secrets; only SHA-256 hashes are stored, the raw value is shown once, and tokens can be revoked independently.
 
 Scopes are hierarchical: `read` is the default; `write` includes `read`; `exec` includes both `write` and `read`. Grant `exec` only to agents trusted to run commands on the selected devices. Every tool call creates an `audit_events` record. Command text and credentials are not stored in audit metadata; command calls record only a SHA-256 digest, exit code, output byte count and duration.
 
@@ -162,7 +176,7 @@ New tokens can be restricted to selected hosts, absolute filesystem roots, and e
 
 ## Momken Terminal core product
 
-The product UI is intentionally limited to four work areas: **Devices**, **Terminal**, **Files**, and **AI Agents / MCP**. Browser access requires the owner login. The local admin account is `LOCAL_USER_EMAIL` (defaults to `admin@momken.com`); set `LOCAL_ADMIN_PASSWORD` in `.env` before starting the API. A one-time development credential generated by the setup is stored at `/home/barakanid/.momken-terminal-initial-password` with mode `0600`.
+The product UI is intentionally limited to four work areas: **Devices**, **Terminal**, **Files**, and **AI Agents / MCP**. Browser access requires the owner login. New users can register according to `REGISTRATION_MODE` (open by default, invite_only, or closed). Existing accounts sign in with their own email and password. The legacy `LOCAL_USER_EMAIL` and `LOCAL_ADMIN_PASSWORD` settings are retained only for internal bootstrap/background compatibility; authenticated requests are scoped to the signed-in individual.
 
 ### MCP and OAuth
 
@@ -174,15 +188,17 @@ The product UI is intentionally limited to four work areas: **Devices**, **Termi
 - OAuth access tokens are short-lived (one hour), stored only as SHA-256 hashes, restricted to the devices selected on the consent screen, and accepted as MCP bearer tokens. Rotating refresh tokens expire after 30 days, are stored only as SHA-256 hashes, and are bound to the client, resource, scopes and approved devices. Reuse of a rotated refresh token revokes its token family. Authorization codes are single-use and expire after two minutes. OAuth resource indicators must identify the exact `/mcp` endpoint.
 - The existing manually created MCP keys remain available as an optional local integration method.
 
-Core MCP tools: `hosts_list`, `list_devices`, `device_diagnostics`, `ssh_exec`, `run_command`, `sftp_list`, `list_files`, `sftp_read`, `read_file`, `sftp_write`, `write_file`, `sftp_delete`, `sftp_rename`, `sftp_mkdir`, `session_open`, `session_exec`, `session_close`, `session_list`, `ssh_exec_many`, `job_start`, `job_status`, `job_stop`, and `job_list`.
+The MCP catalog additionally includes host creation/deletion, safe SSH config parsing/export, SSH key-vault management, host-key probe/trust/untrust/history, bounded monitoring and resource operations, Agent enrollment/revocation, audit/security events, interactive terminal sessions and port-forwarding tunnels, plus the complete SFTP/file workflow. The catalog is capability-oriented: private keys, credentials, arbitrary local server shell access, and host-key bypass are not exposed.
 
-Write, delete, rename, mkdir and command operations require the corresponding MCP scope. Approval-required tokens create a one-use, payload-bound approval request before any remote side effect. Persistent interactive shells are refused when approvals or exact-command allowlists are enabled, because a shell would otherwise bypass those controls. Manual tokens can explicitly enable full persistent shells; the UI warns that this disables per-action approval and exact command matching. Background jobs are bounded to 60 seconds and are held in API memory (they do not survive an API restart).
+Write, delete, rename, mkdir, host-key trust changes, Agent revocation, interactive terminal input/resize/close, tunnel creation/closure and command operations require the corresponding MCP scope. Approval-required tokens create a one-use, payload-bound approval request before any protected side effect. Approval summaries contain hashes and metadata, never file or terminal input contents. Persistent interactive shells are refused when approvals or exact-command allowlists are enabled, because a shell would otherwise bypass those controls. Manual tokens can explicitly enable full persistent shells; the UI warns that this disables per-action approval and exact command matching. Background jobs are bounded to 60 seconds and are held in API memory (they do not survive an API restart).
 
-Apply migrations in order through `014_agent_terminal_sessions.sql` (including `013_agent_tasks.sql`). Do not expose the OAuth issuer on a public domain until `MCP_PUBLIC_ORIGIN` is set to that exact HTTPS origin and the reverse proxy routes `/mcp`, `/oauth/*`, and `/.well-known/*` to the API.
+Apply all numbered migrations in order, including `018_mcp_approval_tool_coverage.sql`, before starting the API. Do not expose the OAuth issuer on a public domain until `MCP_PUBLIC_ORIGIN` is set to that exact HTTPS origin and the reverse proxy routes `/mcp`, `/oauth/*`, and `/.well-known/*` to the API.
 
 ## Outbound Momken Terminal Agent
 
 Linux devices can connect to `https://terminal.momken.com` without exposing an inbound SSH port. In the **AI agents & MCP → Connect devices with Agent** panel, create a one-time enrollment code, then run the generated command on the target Linux device. The code expires after ten minutes and can be redeemed once. The agent receives a device-specific bearer credential; only its SHA-256 hash is stored by the API.
+
+New device onboarding is SSH-first: save the server hostname/IP, SSH port, username, and password or private key in **Devices** first, then generate the Agent enrollment command for that saved host. Enrollment attaches the Agent channel to the same device identity; new Agent-only device creation is disabled so the inventory cannot create a duplicate record. Existing Agent-only records remain supported for backward compatibility.
 
 Supported agent binaries are published for Linux `amd64` and `arm64` at:
 - `/downloads/momken-terminal-agent-linux-amd64`
@@ -193,3 +209,16 @@ The Agent now supports outbound HTTPS enrollment, authenticated task polling, bo
 The Terminal workspace supports interactive PTY sessions over the outbound Agent connection, including streamed output, input, resize and close. The Agent opens a local login shell on the target device and polls the server for session input and resize events. MCP `ssh_exec` routes to enrolled agents while retaining token scope, device allowlist, exact-command policy, human approval, and audit checks. Keep the `momken-terminal-agent run` process running on the device.
 
 Agent credentials are device-specific and are never returned by device-list endpoints. Use the **Revoke device** action in the Agent panel to delete the device record and revoke its credential. Do not share enrollment commands or device configuration files. The Agent currently targets Linux and macOS; published downloads are Linux amd64 and arm64. Run it as a dedicated, least-privileged OS user, not root unless the device workflow explicitly requires it.
+
+
+## Individual accounts and email delivery
+
+Momken Terminal uses individual accounts. New account registration is open by default and can be controlled with REGISTRATION_MODE:
+
+- open — anyone can create an individual account (default).
+- invite_only — registration requires the shared invitation code configured in REGISTRATION_INVITE_CODE.
+- closed — new account registration is disabled.
+
+Unknown registration modes fail closed. The public registration status is available at /api/v1/auth/registration; new accounts are created at /api/v1/auth/register and receive a normal secure web session. Passwords must be 12–72 bytes. Google and GitHub sign-in are not part of this release.
+
+SMTP is configured through SMTP_HOST, SMTP_PORT (default 587), SMTP_USERNAME, SMTP_PASSWORD, and SMTP_FROM. SMTP delivery requires STARTTLS; credentials are never returned by the settings API. An authenticated account can inspect non-secret configuration at /api/v1/settings/email and send a test message to its own account email at /api/v1/settings/email/test.

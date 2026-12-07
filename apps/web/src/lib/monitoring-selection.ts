@@ -1,5 +1,9 @@
 export type MonitoringHost = { id: string };
 
+export function getMonitoringHosts<T extends MonitoringHost>(hosts: readonly T[]): T[] {
+  return [...hosts];
+}
+
 export function resolveMonitorHostID(
   hosts: readonly MonitoringHost[],
   selectedHostID: string,

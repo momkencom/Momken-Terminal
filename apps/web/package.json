@@ -37,5 +37,10 @@
     "eslint-config-next": "16.4.6",
     "tailwindcss": "4.3.3",
     "typescript": "^5"
+  },
+  "overrides": {
+    "monaco-editor": {
+      "dompurify": "3.5.0"
+    }
   }
 }

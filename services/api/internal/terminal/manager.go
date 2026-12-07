@@ -26,6 +26,8 @@ type HostConfig struct {
 	Port           int
 	Username       string
 	AuthType       string
+	ConnectionType string
+	AgentOnline    bool
 	Credential     string
 	TrustedHostKey []byte
 }
@@ -38,19 +40,23 @@ type Manager struct {
 }
 
 type Session struct {
-	id          string
-	client      *ssh.Client
-	session     *ssh.Session
-	stdin       io.WriteCloser
-	agentConn   net.Conn
-	jumpClients []*ssh.Client
-	agentConns  []net.Conn
-	output      chan []byte
-	done        chan struct{}
-	closeOnce   sync.Once
-	writeMu     sync.Mutex
-	tunnelMu    sync.Mutex
-	tunnels     map[string]*activeTunnel
+	id             string
+	client         *ssh.Client
+	session        *ssh.Session
+	stdin          io.WriteCloser
+	agentConn      net.Conn
+	jumpClients    []*ssh.Client
+	agentConns     []net.Conn
+	output         chan []byte
+	outputMu       sync.Mutex
+	outputBuffer   []byte
+	outputOffset   int64
+	outputSequence int64
+	done           chan struct{}
+	closeOnce      sync.Once
+	writeMu        sync.Mutex
+	tunnelMu       sync.Mutex
+	tunnels        map[string]*activeTunnel
 }
 
 func NewManager(knownHostsPath string) *Manager {
@@ -332,6 +338,43 @@ func (s *Session) ID() string            { return s.id }
 func (s *Session) Output() <-chan []byte { return s.output }
 func (s *Session) Done() <-chan struct{} { return s.done }
 
+// ReadOutputSince returns buffered terminal bytes after an absolute byte cursor.
+// The in-memory ring is bounded so an abandoned MCP reader cannot grow memory indefinitely.
+func (s *Session) ReadOutputSince(cursor int64, maxBytes int) ([]byte, int64) {
+	if maxBytes <= 0 || maxBytes > 64<<10 {
+		maxBytes = 64 << 10
+	}
+	s.outputMu.Lock()
+	defer s.outputMu.Unlock()
+	if cursor < s.outputOffset {
+		cursor = s.outputOffset
+	}
+	end := s.outputOffset + int64(len(s.outputBuffer))
+	if cursor > end {
+		cursor = end
+	}
+	start := int(cursor - s.outputOffset)
+	stop := start + maxBytes
+	if stop > len(s.outputBuffer) {
+		stop = len(s.outputBuffer)
+	}
+	data := append([]byte(nil), s.outputBuffer[start:stop]...)
+	return data, cursor + int64(len(data))
+}
+
+func (s *Session) appendOutput(data []byte) {
+	const maxBuffered = 1 << 20
+	s.outputMu.Lock()
+	s.outputBuffer = append(s.outputBuffer, data...)
+	if len(s.outputBuffer) > maxBuffered {
+		drop := len(s.outputBuffer) - maxBuffered
+		s.outputBuffer = append([]byte(nil), s.outputBuffer[drop:]...)
+		s.outputOffset += int64(drop)
+	}
+	s.outputSequence += int64(len(data))
+	s.outputMu.Unlock()
+}
+
 func (s *Session) WriteInput(data []byte) error {
 	if len(data) == 0 {
 		return nil
@@ -368,6 +411,7 @@ func (s *Session) copyOutput(reader io.Reader) {
 		n, err := reader.Read(buffer)
 		if n > 0 {
 			chunk := append([]byte(nil), buffer[:n]...)
+			s.appendOutput(chunk)
 			select {
 			case s.output <- chunk:
 			case <-s.done:

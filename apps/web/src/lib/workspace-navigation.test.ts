@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   filterWorkspaceItems,
+  getWorkspaceSectionFromSearch,
   getWorkspaceItem,
 } from "./workspace-navigation.ts";
 
@@ -23,4 +24,23 @@ test("workspace navigation searches labels and keywords without case sensitivity
     ["files"],
   );
   assert.deepEqual(filterWorkspaceItems(items, "  "), items);
+});
+
+test("primary workspace navigation focuses on Agent and infrastructure operations", async () => {
+  const { primaryWorkspaceSections } = await import("./workspace-navigation.ts");
+  assert.deepEqual(primaryWorkspaceSections, ["connect", "hosts", "agents", "device", "docker", "databases", "processes", "settings"]);
+  assert.equal(primaryWorkspaceSections.includes("terminal" as never), false);
+  assert.equal(primaryWorkspaceSections.includes("files" as never), false);
+});
+
+
+
+test("resolves a valid workspace section from a deep link", () => {
+  assert.equal(getWorkspaceSectionFromSearch("?section=settings"), "settings");
+  assert.equal(getWorkspaceSectionFromSearch("?section=hosts"), "hosts");
+});
+
+test("ignores unknown workspace section deep links", () => {
+  assert.equal(getWorkspaceSectionFromSearch("?section=admin"), undefined);
+  assert.equal(getWorkspaceSectionFromSearch(""), undefined);
 });

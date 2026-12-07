@@ -1,10 +1,14 @@
 "use client";
 
+import { usesAgentTransport } from "@/lib/device-connections";
 import { useEffect, useRef, useState } from "react";
 import type { Terminal } from "@xterm/xterm";
 import type { FitAddon } from "@xterm/addon-fit";
 import {
   AlertCircle,
+  ArrowLeft,
+  Maximize2,
+  Minimize2,
   CheckCircle2,
   CircleStop,
   Plug,
@@ -60,7 +64,8 @@ type HostOption = {
   name: string;
   hostname: string;
   port: number;
-  connection_type?: string;
+  connection_type?: "ssh" | "agent" | "hybrid";
+  agent_online?: boolean;
 };
 type Locale = "ar" | "en";
 type Status = "idle" | "connecting" | "connected" | "closed" | "error";
@@ -122,12 +127,14 @@ function TerminalSessionPane({
   onAddHost,
   initialHost,
   onHostChange,
+  fullscreen,
 }: {
   hosts: HostOption[];
   locale: Locale;
   onAddHost: () => void;
   initialHost: string;
   onHostChange: (hostId: string) => void;
+  fullscreen: boolean;
 }) {
   const [selectedHost, setSelectedHost] = useState(initialHost);
   const [status, setStatus] = useState<Status>("idle");
@@ -378,7 +385,7 @@ function TerminalSessionPane({
             : t.idle;
 
   return (
-    <Card className="overflow-hidden">
+    <Card className={fullscreen ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "overflow-hidden"}>
       <CardHeader className="gap-3 border-b bg-card sm:flex-row sm:items-center sm:justify-between">
         <div className="space-y-1">
           <CardTitle className="flex items-center gap-2">
@@ -429,7 +436,7 @@ function TerminalSessionPane({
           )}
         </div>
       </CardHeader>
-      <CardContent className="space-y-4 p-4">
+      <CardContent className={fullscreen ? "min-h-0 flex-1 space-y-3 overflow-auto p-3" : "space-y-4 p-4"}>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
           <Field className="max-w-xl flex-1">
             <FieldLabel>{t.chooseHost}</FieldLabel>
@@ -449,7 +456,7 @@ function TerminalSessionPane({
                 {hosts.map((host) => (
                   <SelectItem key={host.id} value={host.id}>
                     {host.name} ·{" "}
-                    {host.connection_type === "agent"
+                    {usesAgentTransport(host)
                       ? "Agent"
                       : host.hostname + ":" + host.port}
                   </SelectItem>
@@ -480,15 +487,14 @@ function TerminalSessionPane({
                 className="ms-auto border-emerald-900 text-emerald-300"
               >
                 <Wifi className="me-1 size-3" />
-                {hosts.find((host) => host.id === selectedHost)
-                  ?.connection_type === "agent"
+                {hosts.find((host) => host.id === selectedHost) && usesAgentTransport(hosts.find((host) => host.id === selectedHost)!)
                   ? "Agent · HTTPS"
                   : "SSH"}
               </Badge>
             )}
           </div>
-          <div className="relative min-h-[360px] p-3 sm:min-h-[480px]">
-            <div ref={containerRef} className="h-[340px] w-full sm:h-[455px]" />
+          <div className={fullscreen ? "relative min-h-0 p-2" : "relative min-h-[360px] p-3 sm:min-h-[480px]"}>
+            <div ref={containerRef} className={fullscreen ? "h-[calc(100dvh-300px)] min-h-[220px] w-full sm:h-[calc(100dvh-270px)]" : "h-[340px] w-full sm:h-[455px]"} />
             {status === "idle" && (
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center px-6 text-center text-xs text-slate-500">
                 {hosts.length ? t.empty : t.noHosts}
@@ -533,15 +539,18 @@ export function TerminalWorkspace({
   locale,
   onAddHost,
   initialHostID = "",
+  onBack,
 }: {
   hosts: HostOption[];
   locale: Locale;
   onAddHost: () => void;
   initialHostID?: string;
+  onBack?: () => void;
 }) {
   const [tabs, setTabs] = useState<TerminalTab[]>([]);
   const [activeId, setActiveId] = useState("");
   const [restored, setRestored] = useState(false);
+  const [fullscreen, setFullscreen] = useState(true);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -650,12 +659,19 @@ export function TerminalWorkspace({
     );
 
   return (
-    <div className="space-y-3">
-      <TerminalSessionHistory
+    <div className={fullscreen ? "fixed inset-0 z-50 flex flex-col gap-2 overflow-hidden bg-background p-2 sm:p-4" : "space-y-3"}>
+      <div className="flex shrink-0 items-center justify-between gap-2 rounded-xl border bg-card px-3 py-2">
+        <div className="flex min-w-0 items-center gap-2">
+          {onBack && <Button type="button" size="icon" variant="ghost" onClick={onBack} aria-label={locale === "ar" ? "رجوع للأجهزة" : "Back to devices"}><ArrowLeft className="size-4" /></Button>}
+          <div className="min-w-0"><p className="truncate text-sm font-semibold">{locale === "ar" ? "الطرفية" : "Terminal"}</p><p className="truncate text-[11px] text-muted-foreground">{locale === "ar" ? "جلسة تفاعلية آمنة" : "Secure interactive session"}</p></div>
+        </div>
+        <Button type="button" size="sm" variant="outline" onClick={() => setFullscreen((value) => !value)}><>{fullscreen ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}{locale === "ar" ? (fullscreen ? "تصغير" : "ملء الشاشة") : (fullscreen ? "Exit full screen" : "Full screen")}</></Button>
+      </div>
+      {!fullscreen && <TerminalSessionHistory
         locale={locale}
         onReopen={(hostId, hostName) => addTab(hostId, hostName)}
-      />
-      <div className="flex items-center gap-2 overflow-x-auto rounded-xl border bg-card p-2">
+      />}
+      <div className="flex shrink-0 items-center gap-2 overflow-x-auto rounded-xl border bg-card p-2">
         <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           {tabs.map((tab, index) => (
             <div
@@ -735,6 +751,7 @@ export function TerminalWorkspace({
               locale={locale}
               onAddHost={onAddHost}
               initialHost={tab.hostId}
+              fullscreen={fullscreen}
               onHostChange={(hostId) =>
                 setTabs((current) =>
                   current.map((item) =>

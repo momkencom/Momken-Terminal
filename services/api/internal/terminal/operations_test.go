@@ -30,3 +30,16 @@ func TestMaxRemoteDownloadSupportsFilesLargerThan25MiB(t *testing.T) {
 		t.Fatalf("remote download limit = %d bytes; want at least 100 MiB", MaxRemoteDownload)
 	}
 }
+
+func TestMaxRemoteDownloadIsExactly200MiB(t *testing.T) {
+	const want = 200 << 20
+	if MaxRemoteDownload != want {
+		t.Fatalf("remote download limit = %d bytes; want exactly %d bytes (200 MiB)", MaxRemoteDownload, want)
+	}
+}
+
+func TestMaxRemoteUploadIsExactly200MiB(t *testing.T) {
+	if MaxRemoteUpload != 200<<20 {
+		t.Fatalf("remote upload limit = %d bytes; want exactly 200 MiB", MaxRemoteUpload)
+	}
+}

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -19,9 +20,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/agentprotocol"
 	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/composepreview"
+	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/hosts"
+	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/keyvault"
+	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/secretbox"
+	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/sshconfig"
 	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/terminal"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"golang.org/x/crypto/ssh"
 )
 
 type composePreviewProjectInput struct{ Project string }
@@ -87,6 +94,23 @@ type MCPDevice struct {
 	JumpHostID     string `json:"jump_host_id,omitempty"`
 	ConnectionType string `json:"connection_type"`
 	Online         bool   `json:"online"`
+	AgentOnline    bool   `json:"agent_online"`
+	SSHAvailable   bool   `json:"ssh_available"`
+}
+type mcpHostCreateInput struct {
+	Name       string `json:"name"`
+	Hostname   string `json:"hostname"`
+	Port       int    `json:"port,omitempty"`
+	Username   string `json:"username"`
+	AuthType   string `json:"auth_type"`
+	KeyID      string `json:"key_id,omitempty"`
+	JumpHostID string `json:"jump_host_id,omitempty"`
+	Credential string `json:"credential,omitempty"`
+	Notes      string `json:"notes,omitempty"`
+}
+type mcpHostDeleteInput struct {
+	HostID     string `json:"host_id"`
+	ApprovalID string `json:"approval_id,omitempty"`
 }
 type mcpHostInput struct {
 	HostID string `json:"host_id" jsonschema:"ID from list_devices"`
@@ -116,6 +140,32 @@ type mcpDownloadLinkInput struct {
 	Path           string `json:"path" jsonschema:"Remote POSIX file path"`
 	ExpiresMinutes int    `json:"expires_minutes,omitempty" jsonschema:"Link lifetime in minutes; defaults to 30, maximum 1440 or configured limit"`
 }
+type mcpUploadInput struct {
+	ApprovalID    string `json:"approval_id,omitempty" jsonschema:"Approval ID after human approval"`
+	HostID        string `json:"host_id" jsonschema:"ID from list_devices"`
+	Path          string `json:"path" jsonschema:"Absolute remote POSIX destination path; existing files are never overwritten"`
+	ContentBase64 string `json:"content_base64" jsonschema:"File bytes encoded as standard Base64; maximum decoded size 200 MiB"`
+}
+type mcpUploadOutput struct {
+	Path   string `json:"path"`
+	Bytes  int    `json:"bytes"`
+	SHA256 string `json:"sha256"`
+}
+
+func decodeMCPUploadContent(encoded string) ([]byte, error) {
+	if err := validateMCPUploadEncodedLength(len(encoded)); err != nil {
+		return nil, err
+	}
+	data, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return nil, errors.New("content_base64 must be valid standard Base64")
+	}
+	if len(data) > maxMCPUploadBytes {
+		return nil, errMCPUploadTooLarge
+	}
+	return data, nil
+}
+
 type mcpFileOutput struct {
 	Path    string `json:"path"`
 	Content string `json:"content"`
@@ -158,14 +208,144 @@ type mcpSessionOpenInput struct {
 	HostID string `json:"host_id"`
 }
 type mcpSessionInput struct {
-	SessionID string `json:"session_id"`
-	Command   string `json:"command,omitempty"`
+	ApprovalID string `json:"approval_id,omitempty"`
+	SessionID  string `json:"session_id"`
+	Command    string `json:"command,omitempty"`
 }
 type mcpSessionOutput struct {
 	SessionID string `json:"session_id"`
 	HostID    string `json:"host_id"`
 	Output    string `json:"output,omitempty"`
 	Status    string `json:"status"`
+}
+type mcpTerminalOpenInput struct {
+	ApprovalID string `json:"approval_id,omitempty"`
+	HostID     string `json:"host_id" jsonschema:"ID from list_devices"`
+	Cols       int    `json:"cols,omitempty" jsonschema:"Terminal columns, default 120"`
+	Rows       int    `json:"rows,omitempty" jsonschema:"Terminal rows, default 36"`
+}
+type mcpTerminalInput struct {
+	ApprovalID string `json:"approval_id,omitempty"`
+	SessionID  string `json:"session_id"`
+	Data       string `json:"data" jsonschema:"Input bytes/text to send to the terminal, maximum 16 KiB"`
+}
+type mcpTerminalReadInput struct {
+	SessionID string `json:"session_id"`
+	Cursor    int64  `json:"cursor,omitempty"`
+	WaitMS    int    `json:"wait_ms,omitempty"`
+}
+type mcpTerminalReadOutput struct {
+	SessionID string `json:"session_id"`
+	Output    string `json:"output"`
+	Cursor    int64  `json:"cursor"`
+	State     string `json:"state"`
+}
+type mcpTerminalResizeInput struct {
+	ApprovalID string `json:"approval_id,omitempty"`
+	SessionID  string `json:"session_id"`
+	Cols       int    `json:"cols"`
+	Rows       int    `json:"rows"`
+}
+type mcpTerminalTunnelInput struct {
+	ApprovalID string                `json:"approval_id,omitempty"`
+	SessionID  string                `json:"session_id"`
+	TunnelID   string                `json:"tunnel_id,omitempty"`
+	Config     terminal.TunnelConfig `json:"config,omitempty"`
+}
+type mcpTerminalSessionRecord struct {
+	ID        string     `json:"id"`
+	HostID    string     `json:"host_id"`
+	HostName  string     `json:"host_name"`
+	State     string     `json:"state"`
+	StartedAt time.Time  `json:"started_at"`
+	EndedAt   *time.Time `json:"ended_at,omitempty"`
+}
+type mcpSSHKeyCreateInput struct {
+	Name string `json:"name"`
+}
+type mcpSSHKeyIDInput struct {
+	KeyID string `json:"key_id"`
+}
+type mcpSSHKeyInstallInput struct {
+	HostID     string `json:"host_id"`
+	KeyID      string `json:"key_id"`
+	ApprovalID string `json:"approval_id,omitempty"`
+}
+type mcpHostKeyTrustInput struct {
+	HostID      string `json:"host_id"`
+	PublicKey   string `json:"public_key_base64"`
+	Fingerprint string `json:"fingerprint"`
+	ApprovalID  string `json:"approval_id,omitempty"`
+}
+type mcpHostKeyUntrustInput struct {
+	HostID     string `json:"host_id"`
+	ApprovalID string `json:"approval_id,omitempty"`
+}
+type mcpSSHConfigParseInput struct {
+	Config string `json:"config"`
+}
+type mcpHostSecurityEventsInput struct {
+	HostID string `json:"host_id"`
+}
+type mcpHostSecurityEvent struct {
+	ID                  int64     `json:"id"`
+	Action              string    `json:"action"`
+	PreviousFingerprint *string   `json:"previous_fingerprint,omitempty"`
+	CurrentFingerprint  *string   `json:"current_fingerprint,omitempty"`
+	CreatedAt           time.Time `json:"created_at"`
+}
+type mcpHostKeyHistoryInput struct {
+	HostID string `json:"host_id"`
+}
+type mcpAgentEnrollmentInput struct {
+	Name   string `json:"name,omitempty"`
+	HostID string `json:"host_id"`
+}
+type mcpAgentRevokeInput struct {
+	HostID     string `json:"host_id"`
+	ApprovalID string `json:"approval_id,omitempty"`
+}
+type mcpAuditEventsInput struct {
+	HostID string `json:"host_id,omitempty"`
+	Limit  int    `json:"limit,omitempty"`
+}
+type mcpHostKeyProbeOutput struct {
+	Algorithm   string `json:"algorithm"`
+	Fingerprint string `json:"fingerprint"`
+	PublicKey   string `json:"public_key_base64"`
+	Status      string `json:"status"`
+}
+type mcpSSHKeyPublic struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	KeyType     string `json:"key_type"`
+	PublicKey   string `json:"public_key"`
+	Fingerprint string `json:"fingerprint"`
+	CreatedAt   string `json:"created_at"`
+}
+type mcpHostKeyHistoryRecord struct {
+	Action              string    `json:"action"`
+	PreviousFingerprint string    `json:"previous_fingerprint,omitempty"`
+	CurrentFingerprint  string    `json:"current_fingerprint,omitempty"`
+	CreatedAt           time.Time `json:"created_at"`
+}
+type mcpAuditEventRecord struct {
+	ID           int64          `json:"id"`
+	ActorType    string         `json:"actor_type"`
+	Action       string         `json:"action"`
+	ResourceType string         `json:"resource_type"`
+	ResourceID   string         `json:"resource_id,omitempty"`
+	Metadata     map[string]any `json:"metadata"`
+	CreatedAt    time.Time      `json:"created_at"`
+}
+type mcpApprovalStatusRecord struct {
+	ID             string          `json:"id"`
+	Tool           string          `json:"tool"`
+	HostID         string          `json:"host_id"`
+	Status         string          `json:"status"`
+	RequestedAt    time.Time       `json:"requested_at"`
+	ExpiresAt      time.Time       `json:"expires_at"`
+	PayloadSummary json.RawMessage `json:"payload_summary"`
 }
 type mcpMultiCommandInput struct {
 	HostIDs        []string          `json:"host_ids"`
@@ -250,6 +430,25 @@ func mcpHostAllowed(allowed []string, hostID string) bool {
 	return false
 }
 
+// mcpTokenHostAllowed checks the live device grant rather than relying only on
+// the authentication-time snapshot. This makes grant changes effective on the
+// very next tool call while keeping the check scoped to the token owner.
+func mcpTokenHostAllowed(ctx context.Context, db *sql.DB, auth mcpAuth, hostID string) bool {
+	if !auth.hostRestrictionsEnabled {
+		return true
+	}
+	if auth.tokenID == "" {
+		return mcpHostAllowed(auth.allowedHosts, hostID)
+	}
+	var allowed bool
+	err := db.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM mcp_token_hosts th
+		JOIN hosts h ON h.id=th.host_id
+		WHERE th.token_id=$1 AND th.host_id=$2 AND h.user_id=$3
+	)`, auth.tokenID, hostID, auth.userID).Scan(&allowed)
+	return err == nil && allowed
+}
+
 func normalizeMCPPaths(input []string) ([]string, error) {
 	if len(input) > 100 {
 		return nil, errors.New("at most 100 allowed paths are supported")
@@ -326,6 +525,10 @@ func mcpApprovalSummary(tool string, payload any) map[string]any {
 	switch value := payload.(type) {
 	case mcpWriteInput:
 		return map[string]any{"path": value.Path, "expected_sha256": value.ExpectedSHA256, "content_bytes": len(value.Content)}
+	case mcpUploadInput:
+		data, _ := decodeMCPUploadContent(value.ContentBase64)
+		sum := sha256.Sum256(data)
+		return map[string]any{"path": value.Path, "content_sha256": hex.EncodeToString(sum[:]), "content_bytes": len(data)}
 	case mcpCommandInput:
 		return map[string]any{"command": value.Command, "timeout_seconds": value.TimeoutSeconds}
 	default:
@@ -370,10 +573,9 @@ func hasMCPScope(scopes []string, required string) bool {
 func (h *Handler) requireMCPAdmin(w http.ResponseWriter, r *http.Request) bool {
 	// Browser administration is authorized by the authenticated owner session.
 	if h.db != nil {
-		if sessionUserID, err := h.sessionUser(r); err == nil {
-			if ownerID, ownerErr := h.localUserID(r.Context()); ownerErr == nil && subtle.ConstantTimeCompare([]byte(sessionUserID), []byte(ownerID)) == 1 {
-				return true
-			}
+		// Every authenticated individual manages only their own tokens and approvals.
+		if _, err := h.sessionUser(r); err == nil {
+			return true
 		}
 	}
 	// Retain the out-of-band admin key for headless local administration.
@@ -763,12 +965,19 @@ func (h *Handler) mcpEndpoint() http.Handler {
 	handler := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 		auth, _ := r.Context().Value(mcpAuthContextKey{}).(mcpAuth)
 		return h.newMCPServer(auth)
-	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, MaxRequestBodyBytes: 1 << 20, PropagateRequestCancellation: true})
+	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, MaxRequestBodyBytes: maxMCPUploadRequestBodyBytes, PropagateRequestCancellation: true, DisableLocalhostProtection: h.mcpPublicOrigin != ""})
 	return h.mcpOriginGuard(h.authenticateMCP(handler))
 }
 
 func (h *Handler) mcpOriginGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if h.mcpPublicOrigin != "" {
+			allowed, err := url.Parse(h.mcpPublicOrigin)
+			if err != nil || allowed.Host == "" || !strings.EqualFold(r.Host, allowed.Host) {
+				http.Error(w, "invalid MCP Host header", http.StatusForbidden)
+				return
+			}
+		}
 		origin := r.Header.Get("Origin")
 		if origin != "" {
 			parsed, err := url.Parse(origin)
@@ -798,13 +1007,76 @@ func (h *Handler) mcpOriginGuard(next http.Handler) http.Handler {
 	})
 }
 
+type mcpScopeError struct {
+	Scope string
+}
+
+func (e *mcpScopeError) Error() string {
+	return fmt.Sprintf("MCP token requires the %q scope", e.Scope)
+}
+
+func mcpToolRequiredScopes(tool *mcp.Tool) []string {
+	if tool.Annotations != nil && tool.Annotations.ReadOnlyHint {
+		return []string{"read"}
+	}
+	description := strings.ToLower(tool.Description)
+	if strings.Contains(description, "requires exec scope") {
+		return []string{"exec"}
+	}
+	if strings.Contains(description, "requires write scope") {
+		return []string{"write"}
+	}
+	switch tool.Name {
+	case "ssh_exec_many", "job_start", "job_stop", "session_exec", "session_close":
+		return []string{"exec"}
+	case "write_file", "sftp_write":
+		return []string{"write"}
+	default:
+		return []string{"write"}
+	}
+}
+
+func addAuthenticatedMCPTool[In, Out any](server *mcp.Server, resourceMetadata string, tool *mcp.Tool, handler mcp.ToolHandlerFor[In, Out]) {
+	tool.Meta = mcp.Meta{
+		"securitySchemes": []map[string]any{{
+			"type":   "oauth2",
+			"scopes": mcpToolRequiredScopes(tool),
+		}},
+	}
+	wrapped := func(ctx context.Context, request *mcp.CallToolRequest, input In) (*mcp.CallToolResult, Out, error) {
+		result, output, err := handler(ctx, request, input)
+		var scopeErr *mcpScopeError
+		if errors.As(err, &scopeErr) {
+			if result == nil {
+				result = &mcp.CallToolResult{}
+			}
+			result.SetError(err)
+			if result.Meta == nil {
+				result.Meta = mcp.Meta{}
+			}
+			challenge := fmt.Sprintf(`Bearer error="insufficient_scope", error_description="This tool requires the %s scope"`, scopeErr.Scope)
+			if resourceMetadata != "" {
+				challenge = fmt.Sprintf(`Bearer resource_metadata="%s", error="insufficient_scope", error_description="This tool requires the %s scope"`, resourceMetadata, scopeErr.Scope)
+			}
+			result.Meta["mcp/www_authenticate"] = []string{challenge}
+			return result, output, nil
+		}
+		return result, output, err
+	}
+	mcp.AddTool(server, tool, wrapped)
+}
+
 func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
-	server := mcp.NewServer(&mcp.Implementation{Name: "momken-terminal", Title: "Momken Terminal", Description: "Operate user-owned SSH and outbound-agent devices through audited, scope-limited tools.", Version: "0.3.0"}, &mcp.ServerOptions{Instructions: "Only operate on devices returned by hosts_list or list_devices. SSH host-key verification is mandatory for direct SSH connections; enrolled agents authenticate with device-specific bearer credentials over HTTPS. read scope allows device discovery, diagnostics and SFTP reads; write scope allows SFTP changes; exec scope allows SSH commands, bounded background jobs and optional persistent sessions. When approval is required, stop after receiving approval_id and wait for the owner to approve before retrying the exact operation. Never request or expose credentials or private keys. Remote commands have a 60-second maximum and 64 KiB output limit. Persistent shells require an explicitly full-access token with approvals and exact command allowlists disabled."})
+	resourceMetadata := ""
+	if origin := strings.TrimRight(h.mcpPublicOrigin, "/"); origin != "" {
+		resourceMetadata = origin + "/.well-known/oauth-protected-resource/mcp"
+	}
+	server := mcp.NewServer(&mcp.Implementation{Name: "momken-terminal", Title: "Momken Terminal", Description: "Operate one device identity with Agent-first execution and verified SSH fallback through audited, scope-limited tools.", Version: "0.3.0"}, &mcp.ServerOptions{Instructions: "Only operate on devices returned by hosts_list or list_devices. Each device has one stable identity and one host_id even when both transports are configured. Hybrid devices prefer the outbound Agent while its heartbeat is fresh; if the Agent transport is unavailable, supported operations automatically fall back to the verified SSH/SFTP transport. Never use SSH fallback to bypass token scopes, path restrictions, host restrictions, command allowlists or human approval. SSH host-key verification is mandatory; enrolled Agents authenticate with device-specific bearer credentials over HTTPS. read scope allows discovery and reads; write scope allows changes; exec scope allows commands, bounded jobs and optional persistent sessions. When approval is required, stop after receiving approval_id and wait for the owner to approve before retrying the exact operation. Never request or expose credentials or private keys. Remote commands have a 60-second maximum and 64 KiB output limit. Persistent shells require an explicitly full-access token with approvals and exact command allowlists disabled."})
 	readOnly := &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: boolPtr(false)}
 	destructive := &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: boolPtr(true), OpenWorldHint: boolPtr(true)}
 	require := func(scope string) error {
 		if !hasMCPScope(auth.scopes, scope) {
-			return fmt.Errorf("MCP token requires the %q scope", scope)
+			return &mcpScopeError{Scope: scope}
 		}
 		return nil
 	}
@@ -818,7 +1090,9 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		if strings.TrimSpace(id) == "" {
 			return terminal.HostConfig{}, errors.New("host_id is required")
 		}
-		if auth.hostRestrictionsEnabled && !mcpHostAllowed(auth.allowedHosts, id) {
+		if !mcpTokenHostAllowed(ctx, h.db, auth, id) {
+			metadata, _ := json.Marshal(map[string]any{"token_id": auth.tokenID, "host_restrictions_enabled": auth.hostRestrictionsEnabled, "reason": "device_not_in_current_token_grant"})
+			_, _ = h.db.ExecContext(ctx, `INSERT INTO audit_events(user_id,actor_type,action,resource_type,resource_id,metadata) VALUES($1,'mcp','mcp.host.access.denied','host',$2,$3::jsonb)`, auth.userID, id, string(metadata))
 			return terminal.HostConfig{}, errors.New("MCP token is not allowed to access this host")
 		}
 		return loadOwnedHostConfig(ctx, h.db, h.encryptionKey, auth.userID, id)
@@ -828,6 +1102,20 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		metadata["token_id"] = auth.tokenID
 		data, _ := json.Marshal(metadata)
 		_, _ = h.db.ExecContext(ctx, `INSERT INTO audit_events(user_id,actor_type,action,resource_type,resource_id,metadata) VALUES($1,'mcp','mcp.tool.called','host',NULLIF($2,''),$3::jsonb)`, auth.userID, hostID, string(data))
+	}
+	authorizeMutation := func(ctx context.Context, tool, hostID, approvalID string, payload any, summary map[string]any) error {
+		if !auth.requireApproval {
+			return nil
+		}
+		hash := mcpApprovalPayloadHash(tool, hostID, payload)
+		if approvalID == "" {
+			id, err := h.createMCPApproval(ctx, auth, hostID, tool, hash, summary)
+			if err != nil {
+				return fmt.Errorf("could not create approval request: %w", err)
+			}
+			return fmt.Errorf("human approval required; approval_id=%s; expires in 10 minutes", id)
+		}
+		return h.consumeMCPApproval(ctx, auth, approvalID, hostID, tool, hash)
 	}
 
 	previewRoot := os.Getenv("MOMKEN_HEALTH_ANDROID_PROJECT")
@@ -841,7 +1129,7 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 	previewService := composepreview.New(map[string]composepreview.Project{
 		"momken-health": {Root: previewRoot, Target: ":app"},
 	}, previewCLI)
-	mcp.AddTool(server, &mcp.Tool{Name: "compose_preview_list", Title: "List Jetpack Compose previews", Description: "Discover real @Preview functions in the allowlisted Momken Health Android project. Requires read scope; does not modify source files.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in composePreviewProjectInput) (*mcp.CallToolResult, composepreview.ListResult, error) {
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "compose_preview_list", Title: "List Jetpack Compose previews", Description: "Discover real @Preview functions in the allowlisted Momken Health Android project. Requires read scope; does not modify source files.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in composePreviewProjectInput) (*mcp.CallToolResult, composepreview.ListResult, error) {
 		if err := require("read"); err != nil {
 			return nil, composepreview.ListResult{}, err
 		}
@@ -855,7 +1143,7 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		audit(ctx, "compose_preview_list", "", map[string]any{"project": in.Project, "preview_count": len(out.Previews)})
 		return nil, out, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "compose_preview_render", Title: "Render Jetpack Compose previews", Description: "Render one or more real Compose @Preview functions from the allowlisted Momken Health project to PNG and component-tree JSON. If fqns is empty, render every discovered preview (maximum 8). Returns rendered PNG images directly to the MCP client. Requires read scope; does not edit source files.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in composePreviewRenderInput) (*mcp.CallToolResult, composePreviewRenderOutput, error) {
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "compose_preview_render", Title: "Render Jetpack Compose previews", Description: "Render one or more real Compose @Preview functions from the allowlisted Momken Health project to PNG and component-tree JSON. If fqns is empty, render every discovered preview (maximum 8). Returns rendered PNG images directly to the MCP client. Requires read scope; does not edit source files.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in composePreviewRenderInput) (*mcp.CallToolResult, composePreviewRenderOutput, error) {
 		if err := require("read"); err != nil {
 			return nil, composePreviewRenderOutput{}, err
 		}
@@ -875,7 +1163,7 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		audit(ctx, "compose_preview_render", "", map[string]any{"project": in.Project, "preview_count": len(out.Previews), "image_count": len(out.Images)})
 		return &mcp.CallToolResult{Content: content}, response, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "compose_preview_audit", Title: "Audit Compose preview layouts and accessibility", Description: "Analyze rendered Momken Health component trees for viewport overflow, undersized interactive targets, and missing accessibility labels. Requires read scope; analyzes existing preview artifacts without modifying source files.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in composePreviewProjectInput) (*mcp.CallToolResult, composepreview.AuditResult, error) {
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "compose_preview_audit", Title: "Audit Compose preview layouts and accessibility", Description: "Analyze rendered Momken Health component trees for viewport overflow, undersized interactive targets, and missing accessibility labels. Requires read scope; analyzes existing preview artifacts without modifying source files.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in composePreviewProjectInput) (*mcp.CallToolResult, composepreview.AuditResult, error) {
 		if err := require("read"); err != nil {
 			return nil, composepreview.AuditResult{}, err
 		}
@@ -889,11 +1177,11 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		audit(ctx, "compose_preview_audit", "", map[string]any{"project": in.Project, "previews": out.PreviewCount, "errors": out.Errors, "warnings": out.Warnings})
 		return nil, out, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "list_devices", Title: "List SSH devices", Description: "List SSH devices owned by this account. Credentials and private keys are never returned.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, []MCPDevice, error) {
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "list_devices", Title: "List devices", Description: "List each device identity exactly once, including its SSH and Agent channel availability. Credentials and private keys are never returned.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, []MCPDevice, error) {
 		if err := require("read"); err != nil {
 			return nil, nil, err
 		}
-		rows, err := h.db.QueryContext(ctx, `SELECT id::text,name,hostname,port,username,COALESCE(jump_host_id::text,''),connection_type,(connection_type='ssh' OR COALESCE(agent_last_seen_at>now()-interval '90 seconds',false)) FROM hosts WHERE user_id=$1 ORDER BY name`, auth.userID)
+		rows, err := h.db.QueryContext(ctx, `SELECT id::text,name,hostname,port,username,COALESCE(jump_host_id::text,''),connection_type,(connection_type IN ('ssh','hybrid') OR COALESCE(agent_last_seen_at>now()-interval '90 seconds',false)),COALESCE(agent_last_seen_at>now()-interval '90 seconds',false),(connection_type IN ('ssh','hybrid')) FROM hosts WHERE user_id=$1 ORDER BY name`, auth.userID)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -901,7 +1189,7 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		out := make([]MCPDevice, 0)
 		for rows.Next() {
 			var item MCPDevice
-			if err := rows.Scan(&item.ID, &item.Name, &item.Hostname, &item.Port, &item.Username, &item.JumpHostID, &item.ConnectionType, &item.Online); err != nil {
+			if err := rows.Scan(&item.ID, &item.Name, &item.Hostname, &item.Port, &item.Username, &item.JumpHostID, &item.ConnectionType, &item.Online, &item.AgentOnline, &item.SSHAvailable); err != nil {
 				return nil, nil, err
 			}
 			if !auth.hostRestrictionsEnabled || mcpHostAllowed(auth.allowedHosts, item.ID) {
@@ -914,7 +1202,7 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		audit(ctx, "list_devices", "", map[string]any{"device_count": len(out)})
 		return nil, out, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "device_diagnostics", Title: "Diagnose SSH device", Description: "Check DNS, TCP, pinned SSH host key and authentication. Never bypasses host-key verification.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpHostInput) (*mcp.CallToolResult, terminal.ConnectionDiagnostic, error) {
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "device_diagnostics", Title: "Diagnose SSH device", Description: "Check DNS, TCP, pinned SSH host key and authentication. Never bypasses host-key verification.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpHostInput) (*mcp.CallToolResult, terminal.ConnectionDiagnostic, error) {
 		if err := require("read"); err != nil {
 			return nil, terminal.ConnectionDiagnostic{}, err
 		}
@@ -926,7 +1214,7 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		audit(ctx, "device_diagnostics", in.HostID, map[string]any{"host_key_status": result.HostKey})
 		return nil, result, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "system_metrics", Title: "Read system metrics", Description: "Read-only Linux host metrics: hostname, OS, kernel, uptime, load averages, memory and root filesystem usage. Requires read scope and uses a fixed diagnostic command without accepting arbitrary shell input.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpHostInput) (*mcp.CallToolResult, mcpSystemMetricsOutput, error) {
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "system_metrics", Title: "Read system metrics", Description: "Read-only device metrics collected through Agent first and verified SSH for hybrid fallback: hostname, OS, kernel, uptime, load averages, memory and root filesystem usage. Requires read scope and uses a fixed diagnostic command without accepting arbitrary shell input.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpHostInput) (*mcp.CallToolResult, mcpSystemMetricsOutput, error) {
 		if err := require("read"); err != nil {
 			return nil, mcpSystemMetricsOutput{}, err
 		}
@@ -934,14 +1222,11 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		if err != nil {
 			return nil, mcpSystemMetricsOutput{}, err
 		}
-		if host.AuthType == "agent" {
-			return nil, mcpSystemMetricsOutput{}, errors.New("system metrics currently require a direct SSH device")
-		}
 		command := `. /etc/os-release 2>/dev/null || true; printf 'hostname=%s\n' "$(hostname)"; printf 'os=%s\n' "${PRETTY_NAME:-Linux}"; printf 'kernel=%s\n' "$(uname -r)"; awk '{printf "uptime_seconds=%.0f\n", $1}' /proc/uptime; awk '{printf "load_1m=%s\nload_5m=%s\nload_15m=%s\n", $1, $2, $3}' /proc/loadavg; awk '/^MemTotal:/ {printf "memory_total_bytes=%.0f\n", $2*1024} /^MemAvailable:/ {printf "memory_available_bytes=%.0f\n", $2*1024}' /proc/meminfo; df -B1 --output=size,used,avail / | tail -n 1 | awk '{printf "disk_total_bytes=%s\ndisk_used_bytes=%s\ndisk_available_bytes=%s\n", $1, $2, $3}'`
 		if auth.commandRestrictionsEnabled && !mcpCommandAllowed(auth.allowedCommands, command) {
 			return nil, mcpSystemMetricsOutput{}, errors.New("MCP token command policy does not allow the fixed system metrics diagnostic")
 		}
-		output, code, truncated, err := h.sessions.RunCommand(ctx, host, command, 10*time.Second)
+		output, code, truncated, err := h.runMonitoringCommand(ctx, host, command, 10*time.Second)
 		if err != nil {
 			return nil, mcpSystemMetricsOutput{}, err
 		}
@@ -955,7 +1240,7 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		audit(ctx, "system_metrics", in.HostID, map[string]any{"kernel": metrics.Kernel, "uptime_seconds": metrics.UptimeSeconds})
 		return nil, metrics, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "resource_alerts", Title: "Read resource alert history", Description: "Read active and resolved resource alerts for an authorized SSH host. Requires read scope.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpHostInput) (*mcp.CallToolResult, []map[string]any, error) {
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "resource_alerts", Title: "Read resource alert history", Description: "Read active and resolved resource alerts for an authorized device. Requires read scope.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpHostInput) (*mcp.CallToolResult, []map[string]any, error) {
 		if err := require("read"); err != nil {
 			return nil, nil, err
 		}
@@ -986,7 +1271,26 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		audit(ctx, "resource_alerts", host.ID, map[string]any{"count": len(out)})
 		return nil, out, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "monitoring_history", Title: "Read historical monitoring", Description: "Read persisted host resource metrics from PostgreSQL for the last 1 to 168 hours (default 24). Requires read scope.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpMonitoringHistoryInput) (*mcp.CallToolResult, []monitoringHistoryPoint, error) {
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "monitoring_snapshot", Title: "Collect full device monitoring snapshot", Description: "Collect and persist a combined read-only snapshot through Agent first and verified SSH for hybrid fallback, including system metrics, top processes, Docker containers, systemd services and collection warnings. Requires read scope.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpHostInput) (*mcp.CallToolResult, monitoringSnapshot, error) {
+		if err := require("read"); err != nil {
+			return nil, monitoringSnapshot{}, err
+		}
+		host, err := load(ctx, in.HostID)
+		if err != nil {
+			return nil, monitoringSnapshot{}, err
+		}
+		out, err := h.collectHostMonitoring(ctx, host)
+		if err != nil {
+			return nil, monitoringSnapshot{}, err
+		}
+		if err := h.persistMonitoringSnapshot(ctx, auth.userID, in.HostID, out); err != nil {
+			return nil, monitoringSnapshot{}, err
+		}
+		audit(ctx, "monitoring_snapshot", in.HostID, map[string]any{"processes": len(out.Processes), "containers": len(out.Containers), "services": len(out.Services), "warnings": len(out.Warnings)})
+		return nil, out, nil
+	})
+
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "monitoring_history", Title: "Read historical monitoring", Description: "Read persisted host resource metrics from PostgreSQL for the last 1 to 168 hours (default 24). Requires read scope.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpMonitoringHistoryInput) (*mcp.CallToolResult, []monitoringHistoryPoint, error) {
 		if err := require("read"); err != nil {
 			return nil, nil, err
 		}
@@ -1021,7 +1325,7 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		audit(ctx, "monitoring_history", host.ID, map[string]any{"hours": hours, "count": len(out)})
 		return nil, out, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "process_list", Title: "List running processes", Description: "Read-only list of up to 20 Linux processes sorted by CPU usage, including PID, parent PID, user, state, CPU and memory percentages. Requires read scope and uses a fixed diagnostic command without accepting arbitrary shell input.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpHostInput) (*mcp.CallToolResult, []mcpProcessOutput, error) {
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "process_list", Title: "List running processes", Description: "Read-only list of up to 20 Linux processes collected through Agent first and verified SSH for hybrid fallback, sorted by CPU usage with PID, parent PID, user, state, CPU and memory percentages. Requires read scope and uses a fixed diagnostic command without accepting arbitrary shell input.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpHostInput) (*mcp.CallToolResult, []mcpProcessOutput, error) {
 		if err := require("read"); err != nil {
 			return nil, nil, err
 		}
@@ -1029,14 +1333,11 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		if err != nil {
 			return nil, nil, err
 		}
-		if host.AuthType == "agent" {
-			return nil, nil, errors.New("process listing currently requires a direct SSH device")
-		}
 		command := "ps -eo pid,ppid,user,stat,pcpu,pmem,comm --sort=-pcpu --no-headers | head -n 20"
 		if auth.commandRestrictionsEnabled && !mcpCommandAllowed(auth.allowedCommands, command) {
 			return nil, nil, errors.New("MCP token command policy does not allow the fixed process-list diagnostic")
 		}
-		output, code, truncated, err := h.sessions.RunCommand(ctx, host, command, 10*time.Second)
+		output, code, truncated, err := h.runMonitoringCommand(ctx, host, command, 10*time.Second)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1050,7 +1351,7 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		audit(ctx, "process_list", in.HostID, map[string]any{"count": len(processes)})
 		return nil, processes, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "docker_list", Title: "List Docker containers", Description: "Read-only list of up to 30 Docker containers, including image, name, status and published ports. Requires read scope and uses a fixed Docker command without accepting arbitrary shell input.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpHostInput) (*mcp.CallToolResult, []mcpDockerContainerOutput, error) {
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "docker_list", Title: "List Docker containers", Description: "Read-only list of up to 30 Docker containers collected through Agent first and verified SSH for hybrid fallback, including image, name, status and published ports. Requires read scope and uses a fixed Docker command without accepting arbitrary shell input.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpHostInput) (*mcp.CallToolResult, []mcpDockerContainerOutput, error) {
 		if err := require("read"); err != nil {
 			return nil, nil, err
 		}
@@ -1058,14 +1359,11 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		if err != nil {
 			return nil, nil, err
 		}
-		if host.AuthType == "agent" {
-			return nil, nil, errors.New("Docker listing currently requires a direct SSH device")
-		}
-		command := "docker ps --format '{{.ID}}\t{{.Image}}\t{{.Names}}\t{{.Status}}\t{{.Ports}}'"
+		command := "docker ps -a --format '{{.ID}}\t{{.Image}}\t{{.Names}}\t{{.Status}}\t{{.Ports}}'"
 		if auth.commandRestrictionsEnabled && !mcpCommandAllowed(auth.allowedCommands, command) {
 			return nil, nil, errors.New("MCP token command policy does not allow the fixed Docker listing diagnostic")
 		}
-		output, code, truncated, err := h.sessions.RunCommand(ctx, host, command, 10*time.Second)
+		output, code, truncated, err := h.runMonitoringCommand(ctx, host, command, 10*time.Second)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1079,7 +1377,7 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		audit(ctx, "docker_list", in.HostID, map[string]any{"count": len(containers)})
 		return nil, containers, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "systemd_services", Title: "List systemd services", Description: "Read-only list of up to 30 running or failed systemd services. Requires read scope and uses a fixed systemctl command without accepting arbitrary shell input.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpHostInput) (*mcp.CallToolResult, []mcpSystemdServiceOutput, error) {
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "systemd_services", Title: "List systemd services", Description: "Read-only list of up to 30 running or failed systemd services collected through Agent first and verified SSH for hybrid fallback. Requires read scope and uses a fixed systemctl command without accepting arbitrary shell input.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpHostInput) (*mcp.CallToolResult, []mcpSystemdServiceOutput, error) {
 		if err := require("read"); err != nil {
 			return nil, nil, err
 		}
@@ -1087,14 +1385,11 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		if err != nil {
 			return nil, nil, err
 		}
-		if host.AuthType == "agent" {
-			return nil, nil, errors.New("systemd service listing currently requires a direct SSH device")
-		}
 		command := "systemctl list-units --type=service --state=running,failed --no-legend --no-pager --plain --full | head -n 30"
 		if auth.commandRestrictionsEnabled && !mcpCommandAllowed(auth.allowedCommands, command) {
 			return nil, nil, errors.New("MCP token command policy does not allow the fixed systemd listing diagnostic")
 		}
-		output, code, truncated, err := h.sessions.RunCommand(ctx, host, command, 10*time.Second)
+		output, code, truncated, err := h.runMonitoringCommand(ctx, host, command, 10*time.Second)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1109,7 +1404,7 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		return nil, services, nil
 	})
 	registerResourceRead := func(name, title, description string, build func(mcpResourceInput) (string, error)) {
-		mcp.AddTool(server, &mcp.Tool{Name: name, Title: title, Description: description + " Requires read scope; uses a validated resource identifier and bounded output, never arbitrary shell input.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpResourceInput) (*mcp.CallToolResult, string, error) {
+		addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: name, Title: title, Description: description + " Prefers Agent and falls back to verified SSH for hybrid devices. Requires read scope; uses a validated resource identifier and bounded output, never arbitrary shell input.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpResourceInput) (*mcp.CallToolResult, string, error) {
 			if err := require("read"); err != nil {
 				return nil, "", err
 			}
@@ -1121,13 +1416,10 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 			if err != nil {
 				return nil, "", err
 			}
-			if host.AuthType == "agent" {
-				return nil, "", errors.New("this diagnostic currently requires a direct SSH device")
-			}
 			if auth.commandRestrictionsEnabled && !mcpCommandAllowed(auth.allowedCommands, command) {
 				return nil, "", errors.New("MCP token command policy does not allow this fixed diagnostic")
 			}
-			output, code, truncated, err := h.sessions.RunCommand(ctx, host, command, 15*time.Second)
+			output, code, truncated, err := h.runMonitoringCommand(ctx, host, command, 15*time.Second)
 			if err != nil {
 				return nil, "", err
 			}
@@ -1143,7 +1435,7 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 	registerResourceRead("systemd_service_show", "Show systemd service details", "Read selected systemd service state and unit metadata.", func(in mcpResourceInput) (string, error) { return systemdShowCommand(in.Resource) })
 	registerResourceRead("systemd_service_logs", "Read systemd service logs", "Read journal logs for a selected systemd service with a maximum 300-line tail.", func(in mcpResourceInput) (string, error) { return systemdLogsCommand(in.Resource, in.Tail) })
 	registerResourceAction := func(name, title, description string, build func(mcpResourceInput) (string, error)) {
-		mcp.AddTool(server, &mcp.Tool{Name: name, Title: title, Description: description + " Requires exec scope. Only start, stop and restart are supported; operation is audited and follows this token's approval policy.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpResourceInput) (*mcp.CallToolResult, mcpCommandOutput, error) {
+		addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: name, Title: title, Description: description + " Prefers Agent and falls back to verified SSH for hybrid devices. Requires exec scope. Only start, stop and restart are supported; operation is audited and follows this token's approval policy.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpResourceInput) (*mcp.CallToolResult, mcpCommandOutput, error) {
 			if err := require("exec"); err != nil {
 				return nil, mcpCommandOutput{}, err
 			}
@@ -1157,9 +1449,6 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 			host, err := load(ctx, in.HostID)
 			if err != nil {
 				return nil, mcpCommandOutput{}, err
-			}
-			if host.AuthType == "agent" {
-				return nil, mcpCommandOutput{}, errors.New("resource management currently requires a direct SSH device")
 			}
 			hash := mcpApprovalPayloadHash(name, in.HostID, struct{ Resource, Action string }{in.Resource, in.Action})
 			if auth.requireApproval {
@@ -1175,7 +1464,7 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 				}
 			}
 			started := time.Now()
-			output, code, truncated, err := h.sessions.RunCommand(ctx, host, command, 20*time.Second)
+			output, code, truncated, err := h.runMonitoringCommand(ctx, host, command, 20*time.Second)
 			duration := time.Since(started).Milliseconds()
 			metadata := map[string]any{"resource": in.Resource, "action": in.Action, "exit_code": code, "output_bytes": len(output), "duration_ms": duration, "truncated": truncated}
 			if auth.requireApproval && in.ApprovalID != "" {
@@ -1195,7 +1484,7 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 	registerResourceAction("docker_container_action", "Manage Docker container", "Start, stop or restart one validated Docker container.", func(in mcpResourceInput) (string, error) { return dockerActionCommand(in.Resource, in.Action) })
 	registerResourceAction("systemd_service_action", "Manage systemd service", "Start, stop or restart one validated systemd service.", func(in mcpResourceInput) (string, error) { return systemdActionCommand(in.Resource, in.Action) })
 
-	mcp.AddTool(server, &mcp.Tool{Name: "list_files", Title: "List device files", Description: "List a remote directory using verified SFTP.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpFilesInput) (*mcp.CallToolResult, mcpFileListOutput, error) {
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "list_files", Title: "List device files", Description: "List a remote directory through Agent first, falling back to verified SFTP for hybrid devices.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpFilesInput) (*mcp.CallToolResult, mcpFileListOutput, error) {
 		if err := require("read"); err != nil {
 			return nil, mcpFileListOutput{}, err
 		}
@@ -1208,12 +1497,17 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		}
 		var entries []terminal.FileEntry
 		var clean string
-		if host.AuthType == "agent" {
+		if usesAgentChannel(host, CapabilityFilesystemRead) {
 			output, e := h.runAgentTask(ctx, in.HostID, auth.userID, "fs_list", map[string]any{"path": in.Path}, 55*time.Second)
-			if e != nil {
+			if shouldFallbackToSSH(e) && host.ConnectionType == "hybrid" {
+				if auth.pathRestrictionsEnabled {
+					entries, clean, err = h.sessions.ListFilesWithinRoots(ctx, host, in.Path, auth.allowedPaths)
+				} else {
+					entries, clean, err = h.sessions.ListFiles(ctx, host, in.Path)
+				}
+			} else if e != nil {
 				return nil, mcpFileListOutput{}, e
-			}
-			if e = json.Unmarshal([]byte(output), &entries); e != nil {
+			} else if e = json.Unmarshal([]byte(output), &entries); e != nil {
 				return nil, mcpFileListOutput{}, errors.New("agent returned an invalid directory listing")
 			}
 			clean = in.Path
@@ -1231,7 +1525,7 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		audit(ctx, "list_files", in.HostID, map[string]any{"path": clean, "entry_count": len(entries)})
 		return nil, mcpFileListOutput{Path: clean, Entries: entries}, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "download_link_create", Title: "Create one-time file download link", Description: "Download a remote file through a temporary, single-use HTTPS link. Requires read scope; links expire after the requested TTL (default 30 minutes, maximum 24 hours unless configured lower). Files are limited to 100 MiB over SSH and 8 MiB from enrolled agents.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpDownloadLinkInput) (*mcp.CallToolResult, ephemeralDownloadResponse, error) {
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "download_link_create", Title: "Create one-time file download link", Description: "Download a remote file through Agent first, falling back to verified SFTP for hybrid devices, using a temporary single-use HTTPS link. Requires read scope; links expire after the requested TTL (default 30 minutes, maximum 24 hours unless configured lower). Files are limited to 200 MiB over SSH and Agent.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpDownloadLinkInput) (*mcp.CallToolResult, ephemeralDownloadResponse, error) {
 		if err := require("read"); err != nil {
 			return nil, ephemeralDownloadResponse{}, err
 		}
@@ -1254,22 +1548,28 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		}
 		var data []byte
 		var name string
-		if host.AuthType == "agent" {
-			output, taskErr := h.runAgentTask(ctx, in.HostID, auth.userID, "fs_download", map[string]any{"path": in.Path, "max_bytes": 8 << 20}, 55*time.Second)
-			if taskErr != nil {
+		if usesAgentChannel(host, CapabilityFilesystemRead) {
+			output, taskErr := h.runAgentTask(ctx, in.HostID, auth.userID, "fs_download", map[string]any{"path": in.Path, "max_bytes": maxAgentDownloadBytes}, 5*time.Minute)
+			if shouldFallbackToSSH(taskErr) && host.ConnectionType == "hybrid" {
+				data, name, err = h.sessions.DownloadFile(ctx, host, in.Path)
+				if err != nil {
+					return nil, ephemeralDownloadResponse{}, err
+				}
+			} else if taskErr != nil {
 				return nil, ephemeralDownloadResponse{}, taskErr
+			} else {
+				var result struct {
+					ContentBase64 string `json:"content_base64"`
+				}
+				if taskErr = json.Unmarshal([]byte(output), &result); taskErr != nil {
+					return nil, ephemeralDownloadResponse{}, errors.New("agent returned an invalid file response")
+				}
+				data, taskErr = base64.StdEncoding.DecodeString(result.ContentBase64)
+				if taskErr != nil {
+					return nil, ephemeralDownloadResponse{}, errors.New("agent returned invalid file data")
+				}
+				name = path.Base(in.Path)
 			}
-			var result struct {
-				ContentBase64 string `json:"content_base64"`
-			}
-			if taskErr = json.Unmarshal([]byte(output), &result); taskErr != nil {
-				return nil, ephemeralDownloadResponse{}, errors.New("agent returned an invalid file response")
-			}
-			data, taskErr = base64.StdEncoding.DecodeString(result.ContentBase64)
-			if taskErr != nil {
-				return nil, ephemeralDownloadResponse{}, errors.New("agent returned invalid file data")
-			}
-			name = path.Base(in.Path)
 		} else {
 			data, name, err = h.sessions.DownloadFile(ctx, host, in.Path)
 			if err != nil {
@@ -1301,7 +1601,84 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		audit(ctx, "download_link_create", in.HostID, map[string]any{"path": in.Path, "file_name": name, "file_size": len(data), "expires_at": expiresAt, "max_downloads": 1})
 		return nil, out, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "read_file", Title: "Read remote text file", Description: "Read a UTF-8 text file up to 2 MiB over verified SFTP. Returns SHA-256 for safe optimistic writes.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpFileInput) (*mcp.CallToolResult, mcpFileOutput, error) {
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "upload_file", Title: "Upload file to device", Description: "Create a new remote file through Agent first, falling back to verified SFTP for hybrid devices, from Base64 content (maximum 200 MiB). Existing files are never overwritten. Requires write scope, device/path authorization and human approval when configured.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpUploadInput) (*mcp.CallToolResult, mcpUploadOutput, error) {
+		if err := require("write"); err != nil {
+			return nil, mcpUploadOutput{}, err
+		}
+		if strings.TrimSpace(in.Path) == "" {
+			return nil, mcpUploadOutput{}, errors.New("path is required")
+		}
+		if err := checkPath(in.Path); err != nil {
+			return nil, mcpUploadOutput{}, err
+		}
+		data, err := decodeMCPUploadContent(in.ContentBase64)
+		if err != nil {
+			return nil, mcpUploadOutput{}, err
+		}
+		host, err := load(ctx, in.HostID)
+		if err != nil {
+			return nil, mcpUploadOutput{}, err
+		}
+		if auth.pathRestrictionsEnabled && host.AuthType != "agent" {
+			if err := h.sessions.ValidatePathWithinRoots(ctx, host, in.Path, auth.allowedPaths); err != nil {
+				return nil, mcpUploadOutput{}, err
+			}
+		}
+		sum := sha256.Sum256(data)
+		contentHash := hex.EncodeToString(sum[:])
+		payloadHash := mcpApprovalPayloadHash("upload_file", in.HostID, struct {
+			Path   string `json:"path"`
+			SHA256 string `json:"sha256"`
+			Bytes  int    `json:"bytes"`
+		}{in.Path, contentHash, len(data)})
+		if auth.requireApproval {
+			if in.ApprovalID == "" {
+				id, err := h.createMCPApproval(ctx, auth, in.HostID, "upload_file", payloadHash, mcpApprovalSummary("upload_file", in))
+				if err != nil {
+					return nil, mcpUploadOutput{}, errors.New("could not create approval request")
+				}
+				return nil, mcpUploadOutput{}, fmt.Errorf("human approval required; approval_id=%s; expires in 10 minutes", id)
+			}
+			if err := h.consumeMCPApproval(ctx, auth, in.ApprovalID, in.HostID, "upload_file", payloadHash); err != nil {
+				return nil, mcpUploadOutput{}, err
+			}
+		}
+		if usesAgentChannel(host, CapabilityFilesystemWrite) {
+			output, taskErr := h.runAgentTask(ctx, in.HostID, auth.userID, "fs_upload", map[string]any{"path": in.Path, "content_base64": in.ContentBase64, "max_bytes": maxMCPUploadBytes}, 5*time.Minute)
+			if shouldFallbackToSSH(taskErr) && host.ConnectionType == "hybrid" {
+				if auth.pathRestrictionsEnabled {
+					err = h.sessions.UploadFileWithinRoots(ctx, host, in.Path, bytes.NewReader(data), auth.allowedPaths)
+				} else {
+					err = h.sessions.UploadFile(ctx, host, in.Path, bytes.NewReader(data))
+				}
+			} else if taskErr != nil {
+				return nil, mcpUploadOutput{}, taskErr
+			} else {
+				var result struct {
+					SHA256 string `json:"sha256"`
+				}
+				if taskErr = json.Unmarshal([]byte(output), &result); taskErr != nil || result.SHA256 != contentHash {
+					return nil, mcpUploadOutput{}, errors.New("agent returned an invalid upload response")
+				}
+			}
+		} else if auth.pathRestrictionsEnabled {
+			err = h.sessions.UploadFileWithinRoots(ctx, host, in.Path, bytes.NewReader(data), auth.allowedPaths)
+		} else {
+			err = h.sessions.UploadFile(ctx, host, in.Path, bytes.NewReader(data))
+		}
+		if err != nil {
+			return nil, mcpUploadOutput{}, err
+		}
+		metadata := map[string]any{"path": in.Path, "bytes": len(data), "sha256": contentHash}
+		if auth.requireApproval && in.ApprovalID != "" {
+			metadata["approval_id"] = in.ApprovalID
+			metadata["approval_decision"] = "approved"
+		}
+		audit(ctx, "upload_file", in.HostID, metadata)
+		return nil, mcpUploadOutput{Path: in.Path, Bytes: len(data), SHA256: contentHash}, nil
+	})
+
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "read_file", Title: "Read remote text file", Description: "Read a UTF-8 text file up to 2 MiB through Agent first, falling back to verified SFTP for hybrid devices. Returns SHA-256 for safe optimistic writes.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpFileInput) (*mcp.CallToolResult, mcpFileOutput, error) {
 		if err := require("read"); err != nil {
 			return nil, mcpFileOutput{}, err
 		}
@@ -1314,23 +1691,30 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		}
 		var data []byte
 		var hash string
-		if host.AuthType == "agent" {
+		if usesAgentChannel(host, CapabilityFilesystemRead) {
 			output, e := h.runAgentTask(ctx, in.HostID, auth.userID, "fs_read", map[string]any{"path": in.Path, "max_bytes": 2 << 20}, 55*time.Second)
-			if e != nil {
+			if shouldFallbackToSSH(e) && host.ConnectionType == "hybrid" {
+				if auth.pathRestrictionsEnabled {
+					data, hash, err = h.sessions.ReadTextFileWithinRoots(ctx, host, in.Path, auth.allowedPaths)
+				} else {
+					data, hash, err = h.sessions.ReadTextFile(ctx, host, in.Path)
+				}
+			} else if e != nil {
 				return nil, mcpFileOutput{}, e
+			} else {
+				var result struct {
+					ContentBase64 string `json:"content_base64"`
+					SHA256        string `json:"sha256"`
+				}
+				if e = json.Unmarshal([]byte(output), &result); e != nil {
+					return nil, mcpFileOutput{}, errors.New("agent returned an invalid file response")
+				}
+				data, e = base64.StdEncoding.DecodeString(result.ContentBase64)
+				if e != nil {
+					return nil, mcpFileOutput{}, errors.New("agent returned invalid file data")
+				}
+				hash = result.SHA256
 			}
-			var result struct {
-				ContentBase64 string `json:"content_base64"`
-				SHA256        string `json:"sha256"`
-			}
-			if e = json.Unmarshal([]byte(output), &result); e != nil {
-				return nil, mcpFileOutput{}, errors.New("agent returned an invalid file response")
-			}
-			data, e = base64.StdEncoding.DecodeString(result.ContentBase64)
-			if e != nil {
-				return nil, mcpFileOutput{}, errors.New("agent returned invalid file data")
-			}
-			hash = result.SHA256
 		} else if auth.pathRestrictionsEnabled {
 			data, hash, err = h.sessions.ReadTextFileWithinRoots(ctx, host, in.Path, auth.allowedPaths)
 		} else {
@@ -1342,7 +1726,7 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		audit(ctx, "read_file", in.HostID, map[string]any{"path": in.Path, "bytes": len(data)})
 		return nil, mcpFileOutput{Path: in.Path, Content: string(data), SHA256: hash}, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "write_file", Title: "Write remote text file", Description: "Replace a UTF-8 text file up to 2 MiB. Requires SHA-256 from read_file; makes a timestamped backup and rejects concurrent changes.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpWriteInput) (*mcp.CallToolResult, mcpWriteOutput, error) {
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "write_file", Title: "Write remote text file", Description: "Replace a UTF-8 text file up to 2 MiB through Agent first, falling back to verified SFTP for hybrid devices. Requires SHA-256 from read_file; makes a timestamped backup and rejects concurrent changes.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpWriteInput) (*mcp.CallToolResult, mcpWriteOutput, error) {
 		if err := require("write"); err != nil {
 			return nil, mcpWriteOutput{}, err
 		}
@@ -1375,19 +1759,26 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 			}
 		}
 		var hash, backup string
-		if host.AuthType == "agent" {
+		if usesAgentChannel(host, CapabilityFilesystemWrite) {
 			output, e := h.runAgentTask(ctx, in.HostID, auth.userID, "fs_write", map[string]any{"path": in.Path, "content_base64": base64.StdEncoding.EncodeToString([]byte(in.Content)), "expected_sha256": in.ExpectedSHA256, "max_bytes": 2 << 20}, 55*time.Second)
-			if e != nil {
+			if shouldFallbackToSSH(e) && host.ConnectionType == "hybrid" {
+				if auth.pathRestrictionsEnabled {
+					hash, backup, err = h.sessions.SaveTextFileWithinRoots(ctx, host, in.Path, in.ExpectedSHA256, []byte(in.Content), auth.allowedPaths)
+				} else {
+					hash, backup, err = h.sessions.SaveTextFile(ctx, host, in.Path, in.ExpectedSHA256, []byte(in.Content))
+				}
+			} else if e != nil {
 				return nil, mcpWriteOutput{}, e
+			} else {
+				var result struct {
+					SHA256     string `json:"sha256"`
+					BackupPath string `json:"backup_path"`
+				}
+				if e = json.Unmarshal([]byte(output), &result); e != nil {
+					return nil, mcpWriteOutput{}, errors.New("agent returned an invalid write response")
+				}
+				hash, backup = result.SHA256, result.BackupPath
 			}
-			var result struct {
-				SHA256     string `json:"sha256"`
-				BackupPath string `json:"backup_path"`
-			}
-			if e = json.Unmarshal([]byte(output), &result); e != nil {
-				return nil, mcpWriteOutput{}, errors.New("agent returned an invalid write response")
-			}
-			hash, backup = result.SHA256, result.BackupPath
 		} else if auth.pathRestrictionsEnabled {
 			hash, backup, err = h.sessions.SaveTextFileWithinRoots(ctx, host, in.Path, in.ExpectedSHA256, []byte(in.Content), auth.allowedPaths)
 		} else {
@@ -1404,7 +1795,7 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		audit(ctx, "write_file", in.HostID, metadata)
 		return nil, mcpWriteOutput{SHA256: hash, BackupPath: backup}, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "run_command", Title: "Run remote command", Description: "Execute a command on the selected SSH device. Requires exec scope. If command restrictions are enabled for this token, the command must exactly match an allowed command. Maximum 16 KiB command, 60 seconds execution and 64 KiB combined output. This runs on the remote device. Command text is never written to audit logs.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpCommandInput) (*mcp.CallToolResult, mcpCommandOutput, error) {
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "run_command", Title: "Run remote command", Description: "Execute a command on the selected device, preferring Agent and falling back to verified SSH for hybrid devices. Requires exec scope. If command restrictions are enabled for this token, the command must exactly match an allowed command. Maximum 16 KiB command, 60 seconds execution and 64 KiB combined output. This runs on the remote device. Command text is never written to audit logs.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpCommandInput) (*mcp.CallToolResult, mcpCommandOutput, error) {
 		if err := require("exec"); err != nil {
 			return nil, mcpCommandOutput{}, err
 		}
@@ -1439,10 +1830,20 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 			}
 		}
 		start := time.Now()
-		output, code, truncated, err := h.sessions.RunCommand(ctx, host, in.Command, timeout)
+		var output string
+		var code int
+		var truncated bool
+		if usesAgentChannel(host, CapabilityCommandExecution) {
+			output, code, err = h.runAgentCommand(ctx, in.HostID, auth.userID, in.Command, timeout)
+			if shouldFallbackToSSH(err) && host.ConnectionType == "hybrid" {
+				output, code, truncated, err = h.sessions.RunCommand(ctx, host, in.Command, timeout)
+			}
+		} else {
+			output, code, truncated, err = h.sessions.RunCommand(ctx, host, in.Command, timeout)
+		}
 		duration := time.Since(start).Milliseconds()
 		commandHash := sha256.Sum256([]byte(in.Command))
-		metadata := map[string]any{"command_sha256": hex.EncodeToString(commandHash[:]), "exit_code": code, "output_bytes": len(output), "duration_ms": duration, "truncated": truncated}
+		metadata := map[string]any{"command_sha256": hex.EncodeToString(commandHash[:]), "exit_code": code, "output_bytes": len(output), "duration_ms": duration, "truncated": truncated, "connection_type": preferredMCPDeviceChannel(host.ConnectionType, host.AgentOnline)}
 		if auth.requireApproval && in.ApprovalID != "" {
 			metadata["approval_id"] = in.ApprovalID
 			metadata["approval_decision"] = "approved"
@@ -1454,11 +1855,11 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		return nil, mcpCommandOutput{Output: output, ExitCode: code, Truncated: truncated, DurationMS: duration}, nil
 	})
 	// Termalin-compatible names for the core SSH and SFTP workflow.
-	mcp.AddTool(server, &mcp.Tool{Name: "hosts_list", Title: "List connected devices", Description: "List the SSH devices available to this MCP identity. Secrets are never returned.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, []MCPDevice, error) {
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "hosts_list", Title: "List connected devices", Description: "List each device identity once with its SSH and Agent channel availability. Secrets are never returned.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, []MCPDevice, error) {
 		if err := require("read"); err != nil {
 			return nil, nil, err
 		}
-		rows, err := h.db.QueryContext(ctx, `SELECT id::text,name,hostname,port,username,COALESCE(jump_host_id::text,''),connection_type,(connection_type='ssh' OR COALESCE(agent_last_seen_at>now()-interval '90 seconds',false)) FROM hosts WHERE user_id=$1 ORDER BY name`, auth.userID)
+		rows, err := h.db.QueryContext(ctx, `SELECT id::text,name,hostname,port,username,COALESCE(jump_host_id::text,''),connection_type,(connection_type IN ('ssh','hybrid') OR COALESCE(agent_last_seen_at>now()-interval '90 seconds',false)),COALESCE(agent_last_seen_at>now()-interval '90 seconds',false),(connection_type IN ('ssh','hybrid')) FROM hosts WHERE user_id=$1 ORDER BY name`, auth.userID)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1466,7 +1867,7 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		out := []MCPDevice{}
 		for rows.Next() {
 			var v MCPDevice
-			if err := rows.Scan(&v.ID, &v.Name, &v.Hostname, &v.Port, &v.Username, &v.JumpHostID, &v.ConnectionType, &v.Online); err != nil {
+			if err := rows.Scan(&v.ID, &v.Name, &v.Hostname, &v.Port, &v.Username, &v.JumpHostID, &v.ConnectionType, &v.Online, &v.AgentOnline, &v.SSHAvailable); err != nil {
 				return nil, nil, err
 			}
 			if !auth.hostRestrictionsEnabled || mcpHostAllowed(auth.allowedHosts, v.ID) {
@@ -1479,7 +1880,7 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		audit(ctx, "hosts_list", "", map[string]any{"device_count": len(out)})
 		return nil, out, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "ssh_exec", Title: "Execute SSH command", Description: "Run a command on an allowed SSH device. Requires exec scope. If command restrictions are enabled for this token, the command must exactly match an allowed command. Human approval is required only when enabled for this token.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpCommandInput) (*mcp.CallToolResult, mcpCommandOutput, error) {
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "ssh_exec", Title: "Execute SSH command", Description: "Run a command on an allowed device, preferring Agent and falling back to verified SSH for hybrid devices. Requires exec scope. If command restrictions are enabled for this token, the command must exactly match an allowed command. Human approval is required only when enabled for this token.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpCommandInput) (*mcp.CallToolResult, mcpCommandOutput, error) {
 		if err := require("exec"); err != nil {
 			return nil, mcpCommandOutput{}, err
 		}
@@ -1513,13 +1914,24 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 				return nil, mcpCommandOutput{}, err
 			}
 		}
-		var connectionType string
-		if err := h.db.QueryRowContext(ctx, `SELECT connection_type FROM hosts WHERE id=$1 AND user_id=$2`, in.HostID, auth.userID).Scan(&connectionType); err != nil {
-			return nil, mcpCommandOutput{}, errors.New("device not found")
+		channel, channelErr := deviceChannelForHost(host, CapabilityCommandExecution)
+		if channelErr != nil && channel != "agent" {
+			return nil, mcpCommandOutput{}, channelErr
 		}
 		start := time.Now()
-		if connectionType == "agent" {
+		var truncated bool
+		if channel == "agent" {
 			out, code, agentErr := h.runAgentCommand(ctx, in.HostID, auth.userID, in.Command, timeout)
+			if shouldFallbackToSSH(agentErr) && host.ConnectionType == "hybrid" {
+				out, code, truncated, agentErr = h.sessions.RunCommand(ctx, host, in.Command, timeout)
+				duration := time.Since(start).Milliseconds()
+				sum := sha256.Sum256([]byte(in.Command))
+				audit(ctx, "ssh_exec", in.HostID, map[string]any{"command_sha256": hex.EncodeToString(sum[:]), "exit_code": code, "duration_ms": duration, "truncated": truncated, "connection_type": "ssh_fallback"})
+				if agentErr != nil {
+					return nil, mcpCommandOutput{}, agentErr
+				}
+				return nil, mcpCommandOutput{Output: out, ExitCode: code, DurationMS: duration, Truncated: truncated}, nil
+			}
 			duration := time.Since(start).Milliseconds()
 			sum := sha256.Sum256([]byte(in.Command))
 			meta := map[string]any{"command_sha256": hex.EncodeToString(sum[:]), "exit_code": code, "duration_ms": duration, "connection_type": "agent"}
@@ -1547,7 +1959,7 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		}
 		return nil, mcpCommandOutput{Output: out, ExitCode: code, Truncated: truncated, DurationMS: duration}, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "sftp_list", Title: "List remote files", Description: "List files and folders over verified SFTP.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpFilesInput) (*mcp.CallToolResult, mcpFileListOutput, error) {
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "sftp_list", Title: "List remote files", Description: "List files through Agent first, falling back to verified SFTP for hybrid devices.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpFilesInput) (*mcp.CallToolResult, mcpFileListOutput, error) {
 		if err := require("read"); err != nil {
 			return nil, mcpFileListOutput{}, err
 		}
@@ -1560,17 +1972,24 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		}
 		var entries []terminal.FileEntry
 		var clean string
-		if host.AuthType == "agent" {
+		if usesAgentChannel(host, CapabilityFilesystemRead) {
 			output, e := h.runAgentTask(ctx, in.HostID, auth.userID, "fs_list", map[string]any{"path": in.Path}, 55*time.Second)
-			if e != nil {
+			if shouldFallbackToSSH(e) && host.ConnectionType == "hybrid" {
+				if auth.pathRestrictionsEnabled {
+					entries, clean, err = h.sessions.ListFilesWithinRoots(ctx, host, in.Path, auth.allowedPaths)
+				} else {
+					entries, clean, err = h.sessions.ListFiles(ctx, host, in.Path)
+				}
+			} else if e != nil {
 				return nil, mcpFileListOutput{}, e
-			}
-			if e = json.Unmarshal([]byte(output), &entries); e != nil {
-				return nil, mcpFileListOutput{}, errors.New("agent returned an invalid directory listing")
-			}
-			clean = in.Path
-			if clean == "" {
-				clean = "."
+			} else {
+				if e = json.Unmarshal([]byte(output), &entries); e != nil {
+					return nil, mcpFileListOutput{}, errors.New("agent returned an invalid directory listing")
+				}
+				clean = in.Path
+				if clean == "" {
+					clean = "."
+				}
 			}
 		} else if auth.pathRestrictionsEnabled {
 			entries, clean, err = h.sessions.ListFilesWithinRoots(ctx, host, in.Path, auth.allowedPaths)
@@ -1583,7 +2002,7 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		audit(ctx, "sftp_list", in.HostID, map[string]any{"path": clean, "entry_count": len(entries)})
 		return nil, mcpFileListOutput{Path: clean, Entries: entries}, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "sftp_read", Title: "Read remote file", Description: "Read a UTF-8 file over SFTP and return its SHA-256 checksum.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpFileInput) (*mcp.CallToolResult, mcpFileOutput, error) {
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "sftp_read", Title: "Read remote file", Description: "Read a UTF-8 file through Agent first, falling back to verified SFTP for hybrid devices; returns SHA-256.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpFileInput) (*mcp.CallToolResult, mcpFileOutput, error) {
 		if err := require("read"); err != nil {
 			return nil, mcpFileOutput{}, err
 		}
@@ -1596,23 +2015,30 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		}
 		var data []byte
 		var hash string
-		if host.AuthType == "agent" {
+		if usesAgentChannel(host, CapabilityFilesystemRead) {
 			output, e := h.runAgentTask(ctx, in.HostID, auth.userID, "fs_read", map[string]any{"path": in.Path, "max_bytes": 2 << 20}, 55*time.Second)
-			if e != nil {
+			if shouldFallbackToSSH(e) && host.ConnectionType == "hybrid" {
+				if auth.pathRestrictionsEnabled {
+					data, hash, err = h.sessions.ReadTextFileWithinRoots(ctx, host, in.Path, auth.allowedPaths)
+				} else {
+					data, hash, err = h.sessions.ReadTextFile(ctx, host, in.Path)
+				}
+			} else if e != nil {
 				return nil, mcpFileOutput{}, e
+			} else {
+				var result struct {
+					ContentBase64 string `json:"content_base64"`
+					SHA256        string `json:"sha256"`
+				}
+				if e = json.Unmarshal([]byte(output), &result); e != nil {
+					return nil, mcpFileOutput{}, errors.New("agent returned an invalid file response")
+				}
+				data, e = base64.StdEncoding.DecodeString(result.ContentBase64)
+				if e != nil {
+					return nil, mcpFileOutput{}, errors.New("agent returned invalid file data")
+				}
+				hash = result.SHA256
 			}
-			var result struct {
-				ContentBase64 string `json:"content_base64"`
-				SHA256        string `json:"sha256"`
-			}
-			if e = json.Unmarshal([]byte(output), &result); e != nil {
-				return nil, mcpFileOutput{}, errors.New("agent returned an invalid file response")
-			}
-			data, e = base64.StdEncoding.DecodeString(result.ContentBase64)
-			if e != nil {
-				return nil, mcpFileOutput{}, errors.New("agent returned invalid file data")
-			}
-			hash = result.SHA256
 		} else if auth.pathRestrictionsEnabled {
 			data, hash, err = h.sessions.ReadTextFileWithinRoots(ctx, host, in.Path, auth.allowedPaths)
 		} else {
@@ -1624,7 +2050,7 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		audit(ctx, "sftp_read", in.HostID, map[string]any{"path": in.Path, "bytes": len(data)})
 		return nil, mcpFileOutput{Path: in.Path, Content: string(data), SHA256: hash}, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "sftp_write", Title: "Write remote file", Description: "Write a UTF-8 file over SFTP. Requires a SHA-256 read version, a backup, and human approval when configured.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpWriteInput) (*mcp.CallToolResult, mcpWriteOutput, error) {
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "sftp_write", Title: "Write remote file", Description: "Write a UTF-8 file through Agent first, falling back to verified SFTP for hybrid devices. Requires a SHA-256 read version, a backup, and human approval when configured.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpWriteInput) (*mcp.CallToolResult, mcpWriteOutput, error) {
 		if err := require("write"); err != nil {
 			return nil, mcpWriteOutput{}, err
 		}
@@ -1654,19 +2080,26 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 			}
 		}
 		var sum, backup string
-		if host.AuthType == "agent" {
-			output, e := h.runAgentTask(ctx, in.HostID, auth.userID, "fs_write", map[string]any{"path": in.Path, "content_base64": base64.StdEncoding.EncodeToString([]byte(in.Content)), "expected_sha256": in.ExpectedSHA256, "max_bytes": 2 << 20}, 55*time.Second)
-			if e != nil {
-				return nil, mcpWriteOutput{}, e
+		if usesAgentChannel(host, CapabilityFilesystemWrite) {
+			output, agentErr := h.runAgentTask(ctx, in.HostID, auth.userID, "fs_write", map[string]any{"path": in.Path, "content_base64": base64.StdEncoding.EncodeToString([]byte(in.Content)), "expected_sha256": in.ExpectedSHA256, "max_bytes": 2 << 20}, 55*time.Second)
+			if shouldFallbackToSSH(agentErr) && host.ConnectionType == "hybrid" {
+				if auth.pathRestrictionsEnabled {
+					sum, backup, err = h.sessions.SaveTextFileWithinRoots(ctx, host, in.Path, in.ExpectedSHA256, []byte(in.Content), auth.allowedPaths)
+				} else {
+					sum, backup, err = h.sessions.SaveTextFile(ctx, host, in.Path, in.ExpectedSHA256, []byte(in.Content))
+				}
+			} else if agentErr != nil {
+				return nil, mcpWriteOutput{}, agentErr
+			} else {
+				var result struct {
+					SHA256     string `json:"sha256"`
+					BackupPath string `json:"backup_path"`
+				}
+				if err := json.Unmarshal([]byte(output), &result); err != nil {
+					return nil, mcpWriteOutput{}, errors.New("agent returned an invalid write response")
+				}
+				sum, backup = result.SHA256, result.BackupPath
 			}
-			var result struct {
-				SHA256     string `json:"sha256"`
-				BackupPath string `json:"backup_path"`
-			}
-			if e = json.Unmarshal([]byte(output), &result); e != nil {
-				return nil, mcpWriteOutput{}, errors.New("agent returned an invalid write response")
-			}
-			sum, backup = result.SHA256, result.BackupPath
 		} else if auth.pathRestrictionsEnabled {
 			sum, backup, err = h.sessions.SaveTextFileWithinRoots(ctx, host, in.Path, in.ExpectedSHA256, []byte(in.Content), auth.allowedPaths)
 		} else {
@@ -1678,7 +2111,7 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		audit(ctx, "sftp_write", in.HostID, map[string]any{"path": in.Path, "bytes": len(in.Content), "sha256": sum, "backup_path": backup, "approval_id": in.ApprovalID})
 		return nil, mcpWriteOutput{SHA256: sum, BackupPath: backup}, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "sftp_delete", Title: "Delete remote file", Description: "Delete a remote file or empty directory. Requires write scope and approval when configured.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpFileInput) (*mcp.CallToolResult, map[string]string, error) {
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "sftp_delete", Title: "Delete remote file", Description: "Delete a remote file or empty directory through Agent first, falling back to verified SFTP for hybrid devices. Requires write scope and approval when configured.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpFileInput) (*mcp.CallToolResult, map[string]string, error) {
 		if err := require("write"); err != nil {
 			return nil, nil, err
 		}
@@ -1707,8 +2140,11 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 				return nil, nil, err
 			}
 		}
-		if host.AuthType == "agent" {
+		if usesAgentChannel(host, CapabilityFilesystemManage) {
 			_, err = h.runAgentTask(ctx, in.HostID, auth.userID, "fs_delete", map[string]any{"path": in.Path}, 55*time.Second)
+			if shouldFallbackToSSH(err) && host.ConnectionType == "hybrid" {
+				err = h.sessions.DeleteFile(ctx, host, in.Path)
+			}
 		} else {
 			err = h.sessions.DeleteFile(ctx, host, in.Path)
 		}
@@ -1718,7 +2154,7 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		audit(ctx, "sftp_delete", in.HostID, map[string]any{"path": in.Path, "approval_id": in.ApprovalID})
 		return nil, map[string]string{"status": "deleted", "path": in.Path}, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "sftp_rename", Title: "Move or rename remote file", Description: "Rename or move a remote file or directory. Destination must not exist. Requires write scope and approval when configured.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpRenameInput) (*mcp.CallToolResult, map[string]string, error) {
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "sftp_rename", Title: "Move or rename remote file", Description: "Rename or move a remote file or directory through Agent first, falling back to verified SFTP for hybrid devices. Destination must not exist. Requires write scope and approval when configured.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpRenameInput) (*mcp.CallToolResult, map[string]string, error) {
 		if err := require("write"); err != nil {
 			return nil, nil, err
 		}
@@ -1753,8 +2189,11 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 				return nil, nil, err
 			}
 		}
-		if host.AuthType == "agent" {
+		if usesAgentChannel(host, CapabilityFilesystemManage) {
 			_, err = h.runAgentTask(ctx, in.HostID, auth.userID, "fs_rename", map[string]any{"path": in.From, "to": in.To}, 55*time.Second)
+			if shouldFallbackToSSH(err) && host.ConnectionType == "hybrid" {
+				err = h.sessions.RenameFile(ctx, host, in.From, in.To)
+			}
 		} else {
 			err = h.sessions.RenameFile(ctx, host, in.From, in.To)
 		}
@@ -1764,7 +2203,7 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		audit(ctx, "sftp_rename", in.HostID, map[string]any{"from": in.From, "to": in.To, "approval_id": in.ApprovalID})
 		return nil, map[string]string{"status": "renamed", "from": in.From, "to": in.To}, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "sftp_mkdir", Title: "Create remote directory", Description: "Create a directory over SFTP. Requires write scope and approval when configured.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpFileInput) (*mcp.CallToolResult, map[string]string, error) {
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "sftp_mkdir", Title: "Create remote directory", Description: "Create a directory through Agent first, falling back to verified SFTP for hybrid devices. Requires write scope and approval when configured.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpFileInput) (*mcp.CallToolResult, map[string]string, error) {
 		if err := require("write"); err != nil {
 			return nil, nil, err
 		}
@@ -1793,8 +2232,11 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 				return nil, nil, err
 			}
 		}
-		if host.AuthType == "agent" {
+		if usesAgentChannel(host, CapabilityFilesystemManage) {
 			_, err = h.runAgentTask(ctx, in.HostID, auth.userID, "fs_mkdir", map[string]any{"path": in.Path}, 55*time.Second)
+			if shouldFallbackToSSH(err) && host.ConnectionType == "hybrid" {
+				err = h.sessions.MakeDirectory(ctx, host, in.Path)
+			}
 		} else {
 			err = h.sessions.MakeDirectory(ctx, host, in.Path)
 		}
@@ -1806,7 +2248,7 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 	})
 
 	// Multi-host execution validates every target and approval before the first SSH side effect.
-	mcp.AddTool(server, &mcp.Tool{Name: "ssh_exec_many", Title: "Run SSH command on multiple devices", Description: "Run the same command on up to ten selected devices. Every target must be authorized; approval-required identities receive one approval per device before execution.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpMultiCommandInput) (*mcp.CallToolResult, mcpMultiCommandOutput, error) {
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "ssh_exec_many", Title: "Run SSH command on multiple devices", Description: "Run the same command on up to ten selected devices, preferring Agent and falling back to verified SSH for hybrid devices. Every target must be authorized; approval-required identities receive one approval per device before execution.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpMultiCommandInput) (*mcp.CallToolResult, mcpMultiCommandOutput, error) {
 		if err := require("exec"); err != nil {
 			return nil, mcpMultiCommandOutput{}, err
 		}
@@ -1868,7 +2310,17 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		result := mcpMultiCommandOutput{Results: make([]mcpMultiCommandResult, 0, len(hosts))}
 		for i, host := range hosts {
 			start := time.Now()
-			out, code, _, err := h.sessions.RunCommand(ctx, host, in.Command, timeout)
+			var out string
+			var code int
+			var err error
+			if usesAgentChannel(host, CapabilityCommandExecution) {
+				out, code, err = h.runAgentCommand(ctx, host.ID, auth.userID, in.Command, timeout)
+			} else {
+				out, code, _, err = h.sessions.RunCommand(ctx, host, in.Command, timeout)
+			}
+			if shouldFallbackToSSH(err) && host.ConnectionType == "hybrid" {
+				out, code, _, err = h.sessions.RunCommand(ctx, host, in.Command, timeout)
+			}
 			item := mcpMultiCommandResult{HostID: in.HostIDs[i], Output: out, ExitCode: code, DurationMS: time.Since(start).Milliseconds()}
 			if err != nil {
 				item.Error = err.Error()
@@ -1879,7 +2331,7 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		}
 		return nil, result, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "job_start", Title: "Start remote background job", Description: "Start a bounded remote command job that continues after the MCP request returns. Maximum runtime is 60 seconds. Approval is required when configured.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpJobInput) (*mcp.CallToolResult, map[string]any, error) {
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "job_start", Title: "Start remote background job", Description: "Start a bounded remote command job through Agent first, falling back to verified SSH for hybrid devices; it continues after the MCP request returns. Maximum runtime is 60 seconds. Approval is required when configured.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpJobInput) (*mcp.CallToolResult, map[string]any, error) {
 		if err := require("exec"); err != nil {
 			return nil, nil, err
 		}
@@ -1943,7 +2395,17 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		h.mcpJobs[id] = job
 		h.mcpJobMu.Unlock()
 		go func() {
-			out, code, _, runErr := h.sessions.RunCommand(jobCtx, host, in.Command, timeout)
+			var out string
+			var code int
+			var runErr error
+			if usesAgentChannel(host, CapabilityCommandExecution) {
+				out, code, runErr = h.runAgentCommand(jobCtx, host.ID, auth.userID, in.Command, timeout)
+			} else {
+				out, code, _, runErr = h.sessions.RunCommand(jobCtx, host, in.Command, timeout)
+			}
+			if shouldFallbackToSSH(runErr) && host.ConnectionType == "hybrid" {
+				out, code, _, runErr = h.sessions.RunCommand(jobCtx, host, in.Command, timeout)
+			}
 			finished := time.Now()
 			h.mcpJobMu.Lock()
 			defer h.mcpJobMu.Unlock()
@@ -1966,7 +2428,7 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		audit(ctx, "job_start", in.HostID, map[string]any{"job_id": id, "timeout_seconds": int(timeout.Seconds())})
 		return nil, map[string]any{"job_id": id, "status": "running"}, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "job_status", Title: "Get remote job status", Description: "Read the status, exit code and bounded output of a job started by this MCP identity.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpJobInput) (*mcp.CallToolResult, *mcpJob, error) {
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "job_status", Title: "Get remote job status", Description: "Read the status, exit code and bounded output of a job started by this MCP identity.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpJobInput) (*mcp.CallToolResult, *mcpJob, error) {
 		if err := require("read"); err != nil {
 			return nil, nil, err
 		}
@@ -1976,7 +2438,7 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		}
 		return nil, job, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "job_stop", Title: "Stop remote job", Description: "Cancel a running remote job started by this MCP identity.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpJobInput) (*mcp.CallToolResult, map[string]string, error) {
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "job_stop", Title: "Stop remote job", Description: "Cancel a running remote job started by this MCP identity on Agent or SSH.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpJobInput) (*mcp.CallToolResult, map[string]string, error) {
 		if err := require("exec"); err != nil {
 			return nil, nil, err
 		}
@@ -2006,7 +2468,7 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		audit(ctx, "job_stop", job.HostID, map[string]any{"job_id": job.ID})
 		return nil, map[string]string{"status": "stopping", "job_id": job.ID}, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "job_list", Title: "List remote jobs", Description: "List recent background jobs started by this MCP identity.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, []mcpJob, error) {
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "job_list", Title: "List remote jobs", Description: "List recent background jobs started by this MCP identity.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, []mcpJob, error) {
 		if err := require("read"); err != nil {
 			return nil, nil, err
 		}
@@ -2019,7 +2481,7 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 
 	// Persistent sessions are intentionally available only to full-access MCP identities:
 	// they cannot bypass an exact command allowlist or the approval gate.
-	mcp.AddTool(server, &mcp.Tool{Name: "session_open", Title: "Open persistent SSH session", Description: "Open a persistent SSH shell. Requires exec scope, unrestricted command policy and approval disabled for this token.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpSessionOpenInput) (*mcp.CallToolResult, mcpSessionOutput, error) {
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "session_open", Title: "Open persistent device session", Description: "Open a persistent interactive shell, preferring Agent and falling back to verified SSH for hybrid devices. Requires exec scope, unrestricted command policy and approval disabled for this token.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpSessionOpenInput) (*mcp.CallToolResult, mcpSessionOutput, error) {
 		if err := require("exec"); err != nil {
 			return nil, mcpSessionOutput{}, err
 		}
@@ -2035,17 +2497,44 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 			return nil, mcpSessionOutput{}, err
 		}
 		id := hex.EncodeToString(raw)
-		session, err := h.sessions.Start(ctx, id, host, terminal.Dimensions{Rows: 40, Cols: 120})
-		if err != nil {
+		transportType, _ := deviceChannelForHost(host, CapabilityInteractiveTerminal)
+		if err := h.db.QueryRowContext(ctx, "INSERT INTO terminal_sessions(user_id,host_id,state,cols,rows,transport_type) VALUES($1,$2,'connecting',120,40,$3) RETURNING id::text", auth.userID, in.HostID, transportType).Scan(&id); err != nil {
 			return nil, mcpSessionOutput{}, err
 		}
+		if usesAgentChannel(host, CapabilityInteractiveTerminal) {
+			_, openErr := h.runAgentTask(ctx, in.HostID, auth.userID, "terminal_open", map[string]any{"session_id": id, "cols": 120, "rows": 40}, 15*time.Second)
+			if shouldFallbackToSSH(openErr) && host.ConnectionType == "hybrid" {
+				_, openErr = h.sessions.Start(ctx, id, host, terminal.Dimensions{Rows: 40, Cols: 120})
+				if openErr == nil {
+					transportType = "ssh"
+					_, _ = h.db.ExecContext(ctx, "UPDATE terminal_sessions SET transport_type='ssh' WHERE id=$1", id)
+				}
+			}
+			if openErr != nil {
+				_, _ = h.db.ExecContext(ctx, "UPDATE terminal_sessions SET state='failed',ended_at=now() WHERE id=$1", id)
+				return nil, mcpSessionOutput{}, openErr
+			}
+		} else {
+			if _, err := h.sessions.Start(ctx, id, host, terminal.Dimensions{Rows: 40, Cols: 120}); err != nil {
+				_, _ = h.db.ExecContext(ctx, "UPDATE terminal_sessions SET state='failed',ended_at=now() WHERE id=$1", id)
+				return nil, mcpSessionOutput{}, err
+			}
+		}
+		_, _ = h.db.ExecContext(ctx, "UPDATE terminal_sessions SET state='active' WHERE id=$1", id)
 		h.mcpSessionMu.Lock()
+		if h.mcpSessionOwners == nil {
+			h.mcpSessionOwners = make(map[string]string)
+		}
+		if h.mcpSessionCursors == nil {
+			h.mcpSessionCursors = make(map[string]int64)
+		}
 		h.mcpSessionOwners[id] = auth.tokenID
+		h.mcpSessionCursors[id] = 0
 		h.mcpSessionMu.Unlock()
-		audit(ctx, "session_open", in.HostID, map[string]any{"session_id": id})
-		return nil, mcpSessionOutput{SessionID: session.ID(), HostID: in.HostID, Status: "connected"}, nil
+		audit(ctx, "session_open", in.HostID, map[string]any{"session_id": id, "transport_type": transportType})
+		return nil, mcpSessionOutput{SessionID: id, HostID: in.HostID, Status: "connected"}, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "session_exec", Title: "Execute in persistent session", Description: "Send a command to an open persistent shell and collect its output. Only the token that opened the session may use it.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpSessionInput) (*mcp.CallToolResult, mcpSessionOutput, error) {
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "session_exec", Title: "Execute in persistent session", Description: "Send a command to an open persistent shell on Agent or SSH and collect its output. Only the token that opened the session may use it.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpSessionInput) (*mcp.CallToolResult, mcpSessionOutput, error) {
 		if err := require("exec"); err != nil {
 			return nil, mcpSessionOutput{}, err
 		}
@@ -2054,15 +2543,88 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		}
 		h.mcpSessionMu.Lock()
 		owner := h.mcpSessionOwners[in.SessionID]
+		cursor := h.mcpSessionCursors[in.SessionID]
 		h.mcpSessionMu.Unlock()
 		if owner == "" || owner != auth.tokenID {
-			return nil, mcpSessionOutput{}, errors.New("SSH session not found for this MCP identity")
+			return nil, mcpSessionOutput{}, errors.New("session not found for this MCP identity")
 		}
-		session, ok := h.sessions.Get(in.SessionID)
+		var hostID, transportType, state string
+		if err := h.db.QueryRowContext(ctx, "SELECT host_id::text,transport_type,state FROM terminal_sessions WHERE id=$1 AND user_id=$2", in.SessionID, auth.userID).Scan(&hostID, &transportType, &state); err != nil {
+			return nil, mcpSessionOutput{}, errors.New("session not found")
+		}
+		if !mcpTokenHostAllowed(ctx, h.db, auth, hostID) {
+			return nil, mcpSessionOutput{}, errors.New("MCP token is not allowed to access this host")
+		}
+		if state != "active" {
+			return nil, mcpSessionOutput{}, errors.New("session is not active")
+		}
+		if transportType == "agent" {
+			encoded := base64.StdEncoding.EncodeToString([]byte(in.Command + "\n"))
+			if _, err := h.db.ExecContext(ctx, "INSERT INTO agent_terminal_io(session_id,direction,data) VALUES($1,'input',$2)", in.SessionID, encoded); err != nil {
+				return nil, mcpSessionOutput{}, err
+			}
+			var out strings.Builder
+			quiet := time.NewTimer(1200 * time.Millisecond)
+			defer quiet.Stop()
+			ticker := time.NewTicker(50 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ticker.C:
+					rows, err := h.db.QueryContext(ctx, "SELECT id,data FROM agent_terminal_io WHERE session_id=$1 AND direction='output' AND id>$2 ORDER BY id LIMIT 256", in.SessionID, cursor)
+					if err != nil {
+						return nil, mcpSessionOutput{}, err
+					}
+					got := false
+					for rows.Next() {
+						var id int64
+						var data string
+						if err := rows.Scan(&id, &data); err != nil {
+							rows.Close()
+							return nil, mcpSessionOutput{}, err
+						}
+						decoded, err := base64.StdEncoding.DecodeString(data)
+						if err != nil {
+							rows.Close()
+							return nil, mcpSessionOutput{}, errors.New("stored Agent terminal output is invalid")
+						}
+						out.Write(decoded)
+						cursor = id
+						got = true
+					}
+					rowsErr := rows.Err()
+					rows.Close()
+					if rowsErr != nil {
+						return nil, mcpSessionOutput{}, rowsErr
+					}
+					if got {
+						if !quiet.Stop() {
+							select {
+							case <-quiet.C:
+							default:
+							}
+						}
+						quiet.Reset(350 * time.Millisecond)
+					}
+				case <-quiet.C:
+					h.mcpSessionMu.Lock()
+					if h.mcpSessionCursors == nil {
+						h.mcpSessionCursors = make(map[string]int64)
+					}
+					h.mcpSessionCursors[in.SessionID] = cursor
+					h.mcpSessionMu.Unlock()
+					audit(ctx, "session_exec", hostID, map[string]any{"session_id": in.SessionID, "output_bytes": out.Len(), "transport_type": "agent"})
+					return nil, mcpSessionOutput{SessionID: in.SessionID, HostID: hostID, Output: out.String(), Status: "completed"}, nil
+				case <-ctx.Done():
+					return nil, mcpSessionOutput{}, ctx.Err()
+				}
+			}
+		}
+		active, ok := h.sessions.Get(in.SessionID)
 		if !ok {
 			return nil, mcpSessionOutput{}, errors.New("SSH session is closed")
 		}
-		if err := session.WriteInput([]byte(in.Command + "\n")); err != nil {
+		if err := active.WriteInput([]byte(in.Command + "\n")); err != nil {
 			return nil, mcpSessionOutput{}, err
 		}
 		var out strings.Builder
@@ -2070,7 +2632,7 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		defer timer.Stop()
 		for {
 			select {
-			case b, open := <-session.Output():
+			case b, open := <-active.Output():
 				if !open {
 					return nil, mcpSessionOutput{}, errors.New("SSH session closed")
 				}
@@ -2083,16 +2645,16 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 				}
 				timer.Reset(350 * time.Millisecond)
 			case <-timer.C:
-				audit(ctx, "session_exec", "", map[string]any{"session_id": in.SessionID, "output_bytes": out.Len()})
-				return nil, mcpSessionOutput{SessionID: in.SessionID, Output: out.String(), Status: "completed"}, nil
-			case <-session.Done():
+				audit(ctx, "session_exec", hostID, map[string]any{"session_id": in.SessionID, "output_bytes": out.Len(), "transport_type": "ssh"})
+				return nil, mcpSessionOutput{SessionID: in.SessionID, HostID: hostID, Output: out.String(), Status: "completed"}, nil
+			case <-active.Done():
 				return nil, mcpSessionOutput{}, errors.New("SSH session ended")
 			case <-ctx.Done():
 				return nil, mcpSessionOutput{}, ctx.Err()
 			}
 		}
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "session_close", Title: "Close persistent SSH session", Description: "Close a persistent SSH shell opened by this MCP identity.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpSessionInput) (*mcp.CallToolResult, map[string]string, error) {
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "session_close", Title: "Close persistent session", Description: "Close a persistent shell opened by this MCP identity on Agent or SSH.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpSessionInput) (*mcp.CallToolResult, map[string]string, error) {
 		if err := require("exec"); err != nil {
 			return nil, nil, err
 		}
@@ -2100,30 +2662,928 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		owner := h.mcpSessionOwners[in.SessionID]
 		if owner == auth.tokenID {
 			delete(h.mcpSessionOwners, in.SessionID)
+			delete(h.mcpSessionCursors, in.SessionID)
 		}
 		h.mcpSessionMu.Unlock()
 		if owner != auth.tokenID {
-			return nil, nil, errors.New("SSH session not found for this MCP identity")
+			return nil, nil, errors.New("session not found for this MCP identity")
 		}
 		h.sessions.Close(in.SessionID)
+		h.closeMCPTunnelSession(in.SessionID)
+		h.markTerminalClosed(in.SessionID)
+		if _, err := h.db.ExecContext(ctx, "UPDATE terminal_sessions SET state='closed',ended_at=COALESCE(ended_at,now()) WHERE id=$1 AND user_id=$2", in.SessionID, auth.userID); err != nil {
+			return nil, nil, err
+		}
 		audit(ctx, "session_close", "", map[string]any{"session_id": in.SessionID})
 		return nil, map[string]string{"status": "closed"}, nil
 	})
-	mcp.AddTool(server, &mcp.Tool{Name: "session_list", Title: "List persistent SSH sessions", Description: "List persistent sessions opened by this MCP identity.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, []mcpSessionOutput, error) {
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "session_list", Title: "List persistent sessions", Description: "List persistent Agent and SSH sessions opened by this MCP identity.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, []mcpSessionOutput, error) {
 		if err := require("read"); err != nil {
 			return nil, nil, err
 		}
 		h.mcpSessionMu.Lock()
-		out := []mcpSessionOutput{}
+		owned := make([]string, 0)
 		for id, owner := range h.mcpSessionOwners {
 			if owner == auth.tokenID {
-				if _, ok := h.sessions.Get(id); ok {
-					out = append(out, mcpSessionOutput{SessionID: id, Status: "connected"})
-				}
+				owned = append(owned, id)
 			}
 		}
 		h.mcpSessionMu.Unlock()
+		out := []mcpSessionOutput{}
+		for _, id := range owned {
+			var hostID, state string
+			err := h.db.QueryRowContext(ctx, "SELECT host_id::text,state FROM terminal_sessions WHERE id=$1 AND user_id=$2", id, auth.userID).Scan(&hostID, &state)
+			if err == nil && state == "active" && (!auth.hostRestrictionsEnabled || mcpHostAllowed(auth.allowedHosts, hostID)) {
+				out = append(out, mcpSessionOutput{SessionID: id, HostID: hostID, Status: "connected"})
+			}
+		}
 		return nil, out, nil
+	})
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "ssh_keys_create", Title: "Generate and save SSH key", Description: "Generate an Ed25519 keypair and store the private half encrypted in the account vault. Only public metadata is returned. Requires write scope.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpSSHKeyCreateInput) (*mcp.CallToolResult, mcpSSHKeyPublic, error) {
+		if err := require("write"); err != nil {
+			return nil, mcpSSHKeyPublic{}, err
+		}
+		name := strings.TrimSpace(in.Name)
+		if name == "" || len(name) > 80 {
+			return nil, mcpSSHKeyPublic{}, errors.New("key name must be between 1 and 80 characters")
+		}
+		generated, err := keyvault.Generate(name)
+		if err != nil {
+			return nil, mcpSSHKeyPublic{}, err
+		}
+		sealed, err := secretbox.Encrypt(h.encryptionKey, generated.PrivateKey)
+		if err != nil {
+			return nil, mcpSSHKeyPublic{}, err
+		}
+		var out mcpSSHKeyPublic
+		err = h.db.QueryRowContext(ctx, "INSERT INTO ssh_keys(user_id,name,key_type,public_key,fingerprint,private_key_ciphertext) VALUES($1,$2,$3,$4,$5,$6) RETURNING id::text,name,key_type,public_key,fingerprint,created_at::text", auth.userID, generated.Name, generated.KeyType, generated.PublicKey, generated.Fingerprint, []byte(sealed)).Scan(&out.ID, &out.Name, &out.KeyType, &out.PublicKey, &out.Fingerprint, &out.CreatedAt)
+		if err != nil {
+			return nil, mcpSSHKeyPublic{}, err
+		}
+		audit(ctx, "ssh_keys_create", "", map[string]any{"key_id": out.ID, "fingerprint": out.Fingerprint})
+		return nil, out, nil
+	})
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "ssh_key_delete", Title: "Delete saved SSH key", Description: "Delete a saved SSH key only when it is not attached to a device. Requires write scope.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpSSHKeyIDInput) (*mcp.CallToolResult, map[string]string, error) {
+		if err := require("write"); err != nil {
+			return nil, nil, err
+		}
+		var inUse bool
+		if err := h.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM hosts WHERE ssh_key_id=$1 AND user_id=$2)", in.KeyID, auth.userID).Scan(&inUse); err != nil {
+			return nil, nil, err
+		}
+		if inUse {
+			return nil, nil, errors.New("SSH key is attached to a saved device; detach it before deletion")
+		}
+		res, err := h.db.ExecContext(ctx, "DELETE FROM ssh_keys WHERE id=$1 AND user_id=$2", in.KeyID, auth.userID)
+		if err != nil {
+			return nil, nil, err
+		}
+		n, _ := res.RowsAffected()
+		if n != 1 {
+			return nil, nil, errors.New("SSH key not found")
+		}
+		audit(ctx, "ssh_key_delete", "", map[string]any{"key_id": in.KeyID})
+		return nil, map[string]string{"status": "deleted"}, nil
+	})
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "ssh_key_install", Title: "Install SSH public key on device", Description: "Install a saved public key into authorized_keys using a timestamped backup. Requires write scope and approval when enabled.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpSSHKeyInstallInput) (*mcp.CallToolResult, map[string]any, error) {
+		if err := require("write"); err != nil {
+			return nil, nil, err
+		}
+		host, err := load(ctx, in.HostID)
+		if err != nil {
+			return nil, nil, err
+		}
+		var pub, fp string
+		if err := h.db.QueryRowContext(ctx, "SELECT public_key,fingerprint FROM ssh_keys WHERE id=$1 AND user_id=$2", in.KeyID, auth.userID).Scan(&pub, &fp); err != nil {
+			return nil, nil, errors.New("SSH key not found")
+		}
+		payload := map[string]any{"host_id": in.HostID, "key_id": in.KeyID, "fingerprint": fp}
+		if err := authorizeMutation(ctx, "ssh_key_install", in.HostID, in.ApprovalID, payload, payload); err != nil {
+			return nil, nil, err
+		}
+		added, backup, err := h.sessions.InstallAuthorizedKey(ctx, host, pub)
+		if err != nil {
+			return nil, nil, err
+		}
+		audit(ctx, "ssh_key_install", in.HostID, map[string]any{"key_id": in.KeyID, "fingerprint": fp, "installed": added, "backup_path": backup})
+		return nil, map[string]any{"installed": added, "already_installed": !added, "fingerprint": fp, "backup_path": backup}, nil
+	})
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "host_key_trust", Title: "Trust SSH host key", Description: "Pin the exact SSH host public key returned by host_key_probe. Public key and SHA256 fingerprint must match. Requires write scope and approval when enabled.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpHostKeyTrustInput) (*mcp.CallToolResult, map[string]string, error) {
+		if err := require("write"); err != nil {
+			return nil, nil, err
+		}
+		if _, err := load(ctx, in.HostID); err != nil {
+			return nil, nil, err
+		}
+		raw, err := base64.StdEncoding.DecodeString(in.PublicKey)
+		if err != nil {
+			return nil, nil, errors.New("invalid public key Base64")
+		}
+		key, err := ssh.ParsePublicKey(raw)
+		if err != nil || terminal.HostKeyFingerprint(key) != in.Fingerprint {
+			return nil, nil, errors.New("public key and fingerprint do not match")
+		}
+		digest := sha256.Sum256(key.Marshal())
+		payload := map[string]any{"fingerprint": in.Fingerprint, "public_key_sha256": hex.EncodeToString(digest[:])}
+		if err := authorizeMutation(ctx, "host_key_trust", in.HostID, in.ApprovalID, payload, payload); err != nil {
+			return nil, nil, err
+		}
+		tx, err := h.db.BeginTx(ctx, nil)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer tx.Rollback()
+		var previous sql.NullString
+		if err := tx.QueryRowContext(ctx, "SELECT trusted_host_key_fingerprint FROM hosts WHERE id=$1 AND user_id=$2 FOR UPDATE", in.HostID, auth.userID).Scan(&previous); err != nil {
+			return nil, nil, errors.New("device not found")
+		}
+		action := "trusted"
+		if previous.Valid && previous.String != in.Fingerprint {
+			action = "rotated"
+		}
+		if _, err = tx.ExecContext(ctx, "UPDATE hosts SET trusted_host_key=$1,trusted_host_key_fingerprint=$2,host_key_trusted_at=now() WHERE id=$3 AND user_id=$4", key.Marshal(), in.Fingerprint, in.HostID, auth.userID); err != nil {
+			return nil, nil, err
+		}
+		if _, err = tx.ExecContext(ctx, "INSERT INTO host_key_history(user_id,host_id,action,previous_fingerprint,current_fingerprint) VALUES($1,$2,$3,$4,$5)", auth.userID, in.HostID, action, nullableString(previous), in.Fingerprint); err != nil {
+			return nil, nil, err
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, nil, err
+		}
+		audit(ctx, "host_key_trust", in.HostID, map[string]any{"fingerprint": in.Fingerprint, "action": action})
+		return nil, map[string]string{"status": "trusted", "action": action, "fingerprint": in.Fingerprint}, nil
+	})
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "host_key_untrust", Title: "Remove trusted SSH host key", Description: "Remove the pinned SSH host key. The next connection must be explicitly probed and trusted again. Requires write scope and approval when enabled.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpHostKeyUntrustInput) (*mcp.CallToolResult, map[string]string, error) {
+		if err := require("write"); err != nil {
+			return nil, nil, err
+		}
+		if _, err := load(ctx, in.HostID); err != nil {
+			return nil, nil, err
+		}
+		payload := map[string]any{"host_id": in.HostID, "action": "untrust"}
+		if err := authorizeMutation(ctx, "host_key_untrust", in.HostID, in.ApprovalID, payload, payload); err != nil {
+			return nil, nil, err
+		}
+		tx, err := h.db.BeginTx(ctx, nil)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer tx.Rollback()
+		var previous sql.NullString
+		if err := tx.QueryRowContext(ctx, "SELECT trusted_host_key_fingerprint FROM hosts WHERE id=$1 AND user_id=$2 FOR UPDATE", in.HostID, auth.userID).Scan(&previous); err != nil {
+			return nil, nil, errors.New("device not found")
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE hosts SET trusted_host_key=NULL,trusted_host_key_fingerprint=NULL,host_key_trusted_at=NULL WHERE id=$1 AND user_id=$2", in.HostID, auth.userID); err != nil {
+			return nil, nil, err
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT INTO host_key_history(user_id,host_id,action,previous_fingerprint,current_fingerprint) VALUES($1,$2,'untrusted',$3,NULL)", auth.userID, in.HostID, nullableString(previous)); err != nil {
+			return nil, nil, err
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, nil, err
+		}
+		audit(ctx, "host_key_untrust", in.HostID, map[string]any{"previous_fingerprint": nullableString(previous)})
+		return nil, map[string]string{"status": "untrusted"}, nil
+	})
+
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "host_create", Title: "Add SSH device", Description: "Save an SSH device owned by this account. Inline password/private-key credentials are encrypted at rest and never returned or audited. Use agent_enrollment_create for outbound Agents. Requires write scope.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpHostCreateInput) (*mcp.CallToolResult, MCPDevice, error) {
+		if err := require("write"); err != nil {
+			return nil, MCPDevice{}, err
+		}
+		if auth.hostRestrictionsEnabled {
+			return nil, MCPDevice{}, errors.New("host creation requires an unrestricted MCP token")
+		}
+		input := hosts.HostInput{Name: in.Name, Hostname: in.Hostname, Port: in.Port, Username: in.Username, AuthType: in.AuthType, KeyID: in.KeyID, JumpHostID: in.JumpHostID, Credential: in.Credential, Notes: in.Notes}
+		if input.AuthType == "agent" {
+			return nil, MCPDevice{}, errors.New("use agent_enrollment_create to add an outbound Agent")
+		}
+		if err := input.Validate(); err != nil {
+			return nil, MCPDevice{}, err
+		}
+		if input.JumpHostID != "" {
+			if err := validateOwnedJumpSelection(ctx, h.db, auth.userID, input.JumpHostID); err != nil {
+				return nil, MCPDevice{}, err
+			}
+		}
+		var keyID any
+		if input.AuthType == "vault_key" {
+			var exists bool
+			if err := h.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM ssh_keys WHERE id=$1 AND user_id=$2)", input.KeyID, auth.userID).Scan(&exists); err != nil {
+				return nil, MCPDevice{}, err
+			}
+			if !exists {
+				return nil, MCPDevice{}, errors.New("SSH key not found")
+			}
+			keyID = input.KeyID
+		}
+		var encrypted []byte
+		if input.Credential != "" {
+			sealed, err := secretbox.Encrypt(h.encryptionKey, input.Credential)
+			if err != nil {
+				return nil, MCPDevice{}, err
+			}
+			encrypted = []byte(sealed)
+		}
+		var out MCPDevice
+		err := h.db.QueryRowContext(ctx, "INSERT INTO hosts(user_id,name,hostname,port,username,auth_type,credential_ciphertext,notes,ssh_key_id,jump_host_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,NULLIF($10,'')::uuid) RETURNING id::text,name,hostname,port,username,COALESCE(jump_host_id::text,''),connection_type", auth.userID, input.Name, input.Hostname, input.Port, input.Username, input.AuthType, encrypted, strings.TrimSpace(input.Notes), keyID, input.JumpHostID).Scan(&out.ID, &out.Name, &out.Hostname, &out.Port, &out.Username, &out.JumpHostID, &out.ConnectionType)
+		if err != nil {
+			return nil, MCPDevice{}, err
+		}
+		audit(ctx, "host_create", out.ID, map[string]any{"name": out.Name, "hostname": out.Hostname, "port": out.Port, "username": out.Username, "auth_type": input.AuthType})
+		return nil, out, nil
+	})
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "host_delete", Title: "Delete saved device", Description: "Delete one owned device identity, including its linked SSH and Agent channels and dependent terminal-session records. Requires write scope and approval when enabled.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpHostDeleteInput) (*mcp.CallToolResult, map[string]string, error) {
+		if err := require("write"); err != nil {
+			return nil, nil, err
+		}
+		if _, err := load(ctx, in.HostID); err != nil {
+			return nil, nil, err
+		}
+		payload := map[string]any{"host_id": in.HostID, "action": "delete"}
+		if err := authorizeMutation(ctx, "host_delete", in.HostID, in.ApprovalID, payload, payload); err != nil {
+			return nil, nil, err
+		}
+		res, err := h.db.ExecContext(ctx, "DELETE FROM hosts WHERE id=$1 AND user_id=$2", in.HostID, auth.userID)
+		if err != nil {
+			return nil, nil, err
+		}
+		n, _ := res.RowsAffected()
+		if n != 1 {
+			return nil, nil, errors.New("device not found")
+		}
+		audit(ctx, "host_delete", in.HostID, map[string]any{"deleted": true})
+		return nil, map[string]string{"status": "deleted"}, nil
+	})
+
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "ssh_config_parse", Title: "Parse OpenSSH client config", Description: "Parse a bounded, non-executable subset of OpenSSH client configuration into host entries. ProxyCommand, Include and Match are rejected; no commands are executed. Requires read scope.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpSSHConfigParseInput) (*mcp.CallToolResult, []sshconfig.Entry, error) {
+		if err := require("read"); err != nil {
+			return nil, nil, err
+		}
+		entries, err := sshconfig.Parse(in.Config)
+		if err != nil {
+			return nil, nil, err
+		}
+		audit(ctx, "ssh_config_parse", "", map[string]any{"host_count": len(entries)})
+		return nil, entries, nil
+	})
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "ssh_config_export", Title: "Export authorized SSH config", Description: "Render a safe OpenSSH config for this token's authorized saved devices. Credentials and private keys are never exported; required jump-chain aliases are included only for authorized destinations. Requires read scope.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, map[string]any, error) {
+		if err := require("read"); err != nil {
+			return nil, nil, err
+		}
+		rows, err := h.db.QueryContext(ctx, "SELECT id::text,name,hostname,port,username,COALESCE(jump_host_id::text,''),notes FROM hosts WHERE user_id=$1 ORDER BY name", auth.userID)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer rows.Close()
+		type savedHost struct {
+			id, name, hostname, username, parent, notes string
+			port                                        int
+			entry                                       sshconfig.Entry
+		}
+		all := map[string]savedHost{}
+		used := map[string]bool{}
+		for rows.Next() {
+			var v savedHost
+			if err := rows.Scan(&v.id, &v.name, &v.hostname, &v.port, &v.username, &v.parent, &v.notes); err != nil {
+				return nil, nil, err
+			}
+			v.entry = sshconfig.Entry{Alias: exportAlias(v.name, v.id, used), Hostname: v.hostname, Port: v.port, Username: v.username}
+			const prefix = "Imported IdentityFile reference: "
+			if strings.HasPrefix(v.notes, prefix) {
+				v.entry.IdentityFile = strings.TrimSpace(strings.TrimPrefix(v.notes, prefix))
+			}
+			all[v.id] = v
+		}
+		if err := rows.Err(); err != nil {
+			return nil, nil, err
+		}
+		selected := map[string]bool{}
+		if auth.hostRestrictionsEnabled {
+			for _, id := range auth.allowedHosts {
+				if _, ok := all[id]; ok {
+					selected[id] = true
+				}
+			}
+		} else {
+			for id := range all {
+				selected[id] = true
+			}
+		}
+		for id := range selected {
+			parent := all[id].parent
+			depth := 0
+			for parent != "" {
+				depth++
+				if depth > 3 {
+					return nil, nil, errors.New("saved SSH jump chain exceeds three hops")
+				}
+				hop, ok := all[parent]
+				if !ok {
+					return nil, nil, errors.New("saved SSH jump host is missing")
+				}
+				selected[parent] = true
+				parent = hop.parent
+			}
+		}
+		entries := make([]sshconfig.Entry, 0, len(selected))
+		for id, v := range all {
+			if !selected[id] {
+				continue
+			}
+			chain := []string{}
+			parent := v.parent
+			for parent != "" {
+				hop, ok := all[parent]
+				if !ok {
+					return nil, nil, errors.New("saved SSH jump host is missing")
+				}
+				chain = append(chain, hop.entry.Alias)
+				parent = hop.parent
+			}
+			for i, j := 0, len(chain)-1; i < j; i, j = i+1, j-1 {
+				chain[i], chain[j] = chain[j], chain[i]
+			}
+			v.entry.ProxyJump = chain
+			entries = append(entries, v.entry)
+		}
+		content, err := sshconfig.Render(entries)
+		if err != nil {
+			return nil, nil, err
+		}
+		audit(ctx, "ssh_config_export", "", map[string]any{"host_count": len(entries)})
+		return nil, map[string]any{"content": content, "host_count": len(entries)}, nil
+	})
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "host_security_events", Title: "Read SSH host security events", Description: "Read recent SSH host-key probe, trust, rotation, untrust and connection-diagnostic events for an authorized device. Requires read scope.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpHostSecurityEventsInput) (*mcp.CallToolResult, []mcpHostSecurityEvent, error) {
+		if err := require("read"); err != nil {
+			return nil, nil, err
+		}
+		if _, err := load(ctx, in.HostID); err != nil {
+			return nil, nil, err
+		}
+		rows, err := h.db.QueryContext(ctx, "SELECT id,action,previous_fingerprint,current_fingerprint,created_at FROM (SELECT id,action,previous_fingerprint,current_fingerprint,created_at FROM host_key_history WHERE user_id=$1 AND host_id=$2 UNION ALL SELECT id,action,metadata->>'previous_fingerprint',COALESCE(metadata->>'current_fingerprint',metadata->>'fingerprint'),created_at FROM audit_events WHERE user_id=$1 AND resource_type='host' AND resource_id=$2::text AND action IN ('ssh.host_key.probed','ssh.connection.diagnosed')) events ORDER BY created_at DESC LIMIT 50", auth.userID, in.HostID)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer rows.Close()
+		out := make([]mcpHostSecurityEvent, 0)
+		for rows.Next() {
+			var v mcpHostSecurityEvent
+			if err := rows.Scan(&v.ID, &v.Action, &v.PreviousFingerprint, &v.CurrentFingerprint, &v.CreatedAt); err != nil {
+				return nil, nil, err
+			}
+			out = append(out, v)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, nil, err
+		}
+		audit(ctx, "host_security_events", in.HostID, map[string]any{"event_count": len(out)})
+		return nil, out, nil
+	})
+
+	// Account-owned SSH key metadata. Private key material is never exposed through MCP.
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "ssh_keys_list", Title: "List saved SSH public keys", Description: "List saved SSH key names, public keys and fingerprints. Private key material is never returned. Requires read scope.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, []mcpSSHKeyPublic, error) {
+		if err := require("read"); err != nil {
+			return nil, nil, err
+		}
+		rows, err := h.db.QueryContext(ctx, `SELECT id::text,name,key_type,public_key,fingerprint,created_at::text FROM ssh_keys WHERE user_id=$1 ORDER BY created_at DESC`, auth.userID)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer rows.Close()
+		out := make([]mcpSSHKeyPublic, 0)
+		for rows.Next() {
+			var v mcpSSHKeyPublic
+			if err := rows.Scan(&v.ID, &v.Name, &v.KeyType, &v.PublicKey, &v.Fingerprint, &v.CreatedAt); err != nil {
+				return nil, nil, err
+			}
+			out = append(out, v)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, nil, err
+		}
+		audit(ctx, "ssh_keys_list", "", map[string]any{"key_count": len(out)})
+		return nil, out, nil
+	})
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "host_key_probe", Title: "Probe SSH host key", Description: "Retrieve the currently presented SSH host public key and SHA256 fingerprint without trusting it. Requires read scope; host-key verification is never bypassed for connections.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpHostInput) (*mcp.CallToolResult, mcpHostKeyProbeOutput, error) {
+		if err := require("read"); err != nil {
+			return nil, mcpHostKeyProbeOutput{}, err
+		}
+		host, err := load(ctx, in.HostID)
+		if err != nil {
+			return nil, mcpHostKeyProbeOutput{}, err
+		}
+		key, err := h.sessions.ProbeHostKeyVia(ctx, host)
+		if err != nil {
+			return nil, mcpHostKeyProbeOutput{}, err
+		}
+		out := mcpHostKeyProbeOutput{Algorithm: key.Type(), Fingerprint: terminal.HostKeyFingerprint(key), PublicKey: base64.StdEncoding.EncodeToString(key.Marshal()), Status: hostKeyProbeStatus(key.Marshal(), host.TrustedHostKey)}
+		audit(ctx, "host_key_probe", in.HostID, map[string]any{"fingerprint": out.Fingerprint, "algorithm": out.Algorithm})
+		return nil, out, nil
+	})
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "host_key_history", Title: "Read SSH host-key history", Description: "Read trusted, rotated and removed SSH host-key fingerprint history for an authorized device. Requires read scope.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpHostKeyHistoryInput) (*mcp.CallToolResult, []mcpHostKeyHistoryRecord, error) {
+		if err := require("read"); err != nil {
+			return nil, nil, err
+		}
+		if _, err := load(ctx, in.HostID); err != nil {
+			return nil, nil, err
+		}
+		rows, err := h.db.QueryContext(ctx, `SELECT action,COALESCE(previous_fingerprint,''),COALESCE(current_fingerprint,''),created_at FROM host_key_history WHERE user_id=$1 AND host_id=$2 ORDER BY created_at DESC LIMIT 50`, auth.userID, in.HostID)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer rows.Close()
+		out := make([]mcpHostKeyHistoryRecord, 0)
+		for rows.Next() {
+			var v mcpHostKeyHistoryRecord
+			if err := rows.Scan(&v.Action, &v.PreviousFingerprint, &v.CurrentFingerprint, &v.CreatedAt); err != nil {
+				return nil, nil, err
+			}
+			out = append(out, v)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, nil, err
+		}
+		audit(ctx, "host_key_history", in.HostID, map[string]any{"event_count": len(out)})
+		return nil, out, nil
+	})
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "audit_events_list", Title: "List audit events", Description: "Read recent account audit events. When the MCP token is restricted to selected devices, host_id is required and events are limited to that device. Requires read scope.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpAuditEventsInput) (*mcp.CallToolResult, []mcpAuditEventRecord, error) {
+		if err := require("read"); err != nil {
+			return nil, nil, err
+		}
+		limit := in.Limit
+		if limit == 0 {
+			limit = 50
+		}
+		if limit < 1 || limit > 100 {
+			return nil, nil, errors.New("limit must be between 1 and 100")
+		}
+		if auth.hostRestrictionsEnabled {
+			if in.HostID == "" {
+				return nil, nil, errors.New("host_id is required for device-restricted MCP tokens")
+			}
+			if _, err := load(ctx, in.HostID); err != nil {
+				return nil, nil, err
+			}
+		} else if in.HostID != "" {
+			if _, err := load(ctx, in.HostID); err != nil {
+				return nil, nil, err
+			}
+		}
+		var rows *sql.Rows
+		var err error
+		if in.HostID != "" {
+			rows, err = h.db.QueryContext(ctx, `SELECT id,actor_type,action,resource_type,COALESCE(resource_id,''),metadata,created_at FROM audit_events WHERE user_id=$1 AND (resource_id=$2 OR metadata->>'host_id'=$2) ORDER BY created_at DESC LIMIT $3`, auth.userID, in.HostID, limit)
+		} else {
+			rows, err = h.db.QueryContext(ctx, `SELECT id,actor_type,action,resource_type,COALESCE(resource_id,''),metadata,created_at FROM audit_events WHERE user_id=$1 ORDER BY created_at DESC LIMIT $2`, auth.userID, limit)
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		defer rows.Close()
+		out := make([]mcpAuditEventRecord, 0)
+		for rows.Next() {
+			var v mcpAuditEventRecord
+			var metadataRaw []byte
+			if err := rows.Scan(&v.ID, &v.ActorType, &v.Action, &v.ResourceType, &v.ResourceID, &metadataRaw, &v.CreatedAt); err != nil {
+				return nil, nil, err
+			}
+			if len(metadataRaw) > 0 {
+				if err := json.Unmarshal(metadataRaw, &v.Metadata); err != nil {
+					return nil, nil, errors.New("audit event metadata is invalid")
+				}
+			}
+			if v.Metadata == nil {
+				v.Metadata = map[string]any{}
+			}
+			out = append(out, v)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, nil, err
+		}
+		audit(ctx, "audit_events_list", in.HostID, map[string]any{"event_count": len(out)})
+		return nil, out, nil
+	})
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "agent_enrollment_create", Title: "Link Agent to an SSH device", Description: "Create a one-time 10-minute Agent enrollment code for an existing SSH device. An SSH device must be created first; enrollment attaches Agent to the same device identity and never creates a duplicate device. Requires write scope. The code is returned once; store it securely.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpAgentEnrollmentInput) (*mcp.CallToolResult, map[string]any, error) {
+		if err := require("write"); err != nil {
+			return nil, nil, err
+		}
+		if auth.hostRestrictionsEnabled {
+			return nil, nil, errors.New("Agent enrollment requires an unrestricted MCP token")
+		}
+		hostID := strings.TrimSpace(in.HostID)
+		if hostID == "" {
+			return nil, nil, errors.New("add an SSH device before enrolling an Agent")
+		}
+		host, err := load(ctx, hostID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := validateAgentEnrollmentTarget(hostID, host.ConnectionType, host.AuthType); err != nil {
+			return nil, nil, err
+		}
+		var name string
+		if err := h.db.QueryRowContext(ctx, `SELECT name FROM hosts WHERE id=$1 AND user_id=$2`, hostID, auth.userID).Scan(&name); err != nil {
+			return nil, nil, errors.New("device not found")
+		}
+		code, err := randomAgentSecret("mtenroll_", 24)
+		if err != nil {
+			return nil, nil, err
+		}
+		if _, err := h.db.ExecContext(ctx, `INSERT INTO agent_enrollments(user_id,name,host_id,code_hash,expires_at) VALUES($1,$2,$3::uuid,$4,now()+interval '10 minutes')`, auth.userID, name, hostID, agentprotocol.TokenHash(code)); err != nil {
+			return nil, nil, err
+		}
+		audit(ctx, "agent_enrollment_create", hostID, map[string]any{"device_name": name, "linked_host": true, "expires_in": 600})
+		return nil, map[string]any{"code": code, "host_id": hostID, "expires_in": 600, "server_url": h.mcpPublicOrigin, "install_command": fmt.Sprintf("momken-terminal-agent enroll --server %s --code %s", h.mcpPublicOrigin, code)}, nil
+	})
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "agent_revoke", Title: "Revoke enrolled Agent device", Description: "Revoke only the Agent channel. For hybrid devices, preserve the same device identity and its SSH fallback channel. Requires write scope and human approval when configured.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpAgentRevokeInput) (*mcp.CallToolResult, map[string]string, error) {
+		if err := require("write"); err != nil {
+			return nil, nil, err
+		}
+		host, err := load(ctx, in.HostID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if host.ConnectionType != "agent" && host.ConnectionType != "hybrid" {
+			return nil, nil, errors.New("selected device does not have an enrolled Agent channel")
+		}
+		payload := map[string]any{"host_id": in.HostID, "action": "revoke"}
+		if err := authorizeMutation(ctx, "agent_revoke", in.HostID, in.ApprovalID, payload, payload); err != nil {
+			return nil, nil, err
+		}
+		var result sql.Result
+		if host.ConnectionType == "hybrid" {
+			result, err = h.db.ExecContext(ctx, `UPDATE hosts SET connection_type='ssh',agent_token_hash=NULL,agent_last_seen_at=NULL,agent_version=NULL WHERE id=$1 AND user_id=$2 AND connection_type='hybrid'`, in.HostID, auth.userID)
+		} else {
+			result, err = h.db.ExecContext(ctx, `DELETE FROM hosts WHERE id=$1 AND user_id=$2 AND connection_type='agent'`, in.HostID, auth.userID)
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		n, _ := result.RowsAffected()
+		if n != 1 {
+			return nil, nil, errors.New("Agent device not found")
+		}
+		audit(ctx, "agent_revoke", in.HostID, map[string]any{"revoked": true, "ssh_preserved": host.ConnectionType == "hybrid"})
+		return nil, map[string]string{"status": "revoked"}, nil
+	})
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "mcp_approval_status", Title: "List this token's approval requests", Description: "List pending and recent approval requests created by this MCP token. This tool cannot approve or reject requests; the account owner must decide through the Momken Terminal console. Requires read scope.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, []mcpApprovalStatusRecord, error) {
+		if err := require("read"); err != nil {
+			return nil, nil, err
+		}
+		rows, err := h.db.QueryContext(ctx, `SELECT id::text,tool,host_id::text,status,requested_at,expires_at,payload_summary FROM mcp_approvals WHERE user_id=$1 AND token_id=$2 ORDER BY requested_at DESC LIMIT 50`, auth.userID, auth.tokenID)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer rows.Close()
+		out := make([]mcpApprovalStatusRecord, 0)
+		for rows.Next() {
+			var v mcpApprovalStatusRecord
+			if err := rows.Scan(&v.ID, &v.Tool, &v.HostID, &v.Status, &v.RequestedAt, &v.ExpiresAt, &v.PayloadSummary); err != nil {
+				return nil, nil, err
+			}
+			if !auth.hostRestrictionsEnabled || mcpHostAllowed(auth.allowedHosts, v.HostID) {
+				out = append(out, v)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return nil, nil, err
+		}
+		return nil, out, nil
+	})
+
+	// Database-backed interactive terminal sessions and port forwarding.
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "terminal_sessions_list", Title: "List interactive terminal sessions", Description: "List recent interactive terminal sessions owned by this MCP identity. Requires read scope.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, []mcpTerminalSessionRecord, error) {
+		if err := require("read"); err != nil {
+			return nil, nil, err
+		}
+		rows, err := h.db.QueryContext(ctx, `SELECT s.id::text,s.host_id::text,h.name,s.state,s.started_at,s.ended_at FROM terminal_sessions s JOIN hosts h ON h.id=s.host_id WHERE s.user_id=$1 ORDER BY s.started_at DESC LIMIT 50`, auth.userID)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer rows.Close()
+		out := make([]mcpTerminalSessionRecord, 0)
+		for rows.Next() {
+			var v mcpTerminalSessionRecord
+			if err := rows.Scan(&v.ID, &v.HostID, &v.HostName, &v.State, &v.StartedAt, &v.EndedAt); err != nil {
+				return nil, nil, err
+			}
+			if !auth.hostRestrictionsEnabled || mcpHostAllowed(auth.allowedHosts, v.HostID) {
+				out = append(out, v)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return nil, nil, err
+		}
+		audit(ctx, "terminal_sessions_list", "", map[string]any{"session_count": len(out)})
+		return nil, out, nil
+	})
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "terminal_session_open", Title: "Open interactive terminal", Description: "Open a persistent interactive terminal, preferring Agent and falling back to verified SSH for hybrid devices. Requires exec scope and the token's approval policy. Defaults to 120x36.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpTerminalOpenInput) (*mcp.CallToolResult, map[string]any, error) {
+		if err := require("exec"); err != nil {
+			return nil, nil, err
+		}
+		size := terminal.Dimensions{Cols: in.Cols, Rows: in.Rows}
+		if in.Cols == 0 && in.Rows == 0 {
+			size = terminal.Dimensions{Cols: 120, Rows: 36}
+		}
+		if err := size.Validate(); err != nil {
+			return nil, nil, err
+		}
+		host, err := load(ctx, in.HostID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := authorizeMutation(ctx, "terminal_session_open", in.HostID, in.ApprovalID, size, map[string]any{"cols": size.Cols, "rows": size.Rows}); err != nil {
+			return nil, nil, err
+		}
+		var id string
+		transportType, _ := deviceChannelForHost(host, CapabilityInteractiveTerminal)
+		if err := h.db.QueryRowContext(ctx, "INSERT INTO terminal_sessions(user_id,host_id,state,cols,rows,transport_type) VALUES($1,$2,'connecting',$3,$4,$5) RETURNING id::text", auth.userID, in.HostID, size.Cols, size.Rows, transportType).Scan(&id); err != nil {
+			return nil, nil, err
+		}
+		if usesAgentChannel(host, CapabilityInteractiveTerminal) {
+			_, openErr := h.runAgentTask(ctx, in.HostID, auth.userID, "terminal_open", map[string]any{"session_id": id, "cols": size.Cols, "rows": size.Rows}, 15*time.Second)
+			if shouldFallbackToSSH(openErr) && host.ConnectionType == "hybrid" {
+				_, openErr = h.sessions.Start(ctx, id, host, size)
+				if openErr == nil {
+					_, _ = h.db.ExecContext(ctx, "UPDATE terminal_sessions SET transport_type='ssh' WHERE id=$1", id)
+				}
+			}
+			if openErr != nil {
+				_, _ = h.db.ExecContext(ctx, "UPDATE terminal_sessions SET state='failed',ended_at=now() WHERE id=$1", id)
+				return nil, nil, openErr
+			}
+		} else {
+			if _, err := h.sessions.Start(ctx, id, host, size); err != nil {
+				_, _ = h.db.ExecContext(ctx, "UPDATE terminal_sessions SET state='failed',ended_at=now() WHERE id=$1", id)
+				return nil, nil, err
+			}
+		}
+		_, _ = h.db.ExecContext(ctx, `UPDATE terminal_sessions SET state='active' WHERE id=$1`, id)
+		audit(ctx, "terminal_session_open", in.HostID, map[string]any{"session_id": id, "cols": size.Cols, "rows": size.Rows})
+		return nil, map[string]any{"session_id": id, "host_id": in.HostID, "status": "active", "stream_url": "/api/v1/terminal/sessions/" + id + "/stream"}, nil
+	})
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "terminal_session_write", Title: "Send terminal input", Description: "Send up to 16 KiB of input to an interactive terminal session owned by this account. Requires exec scope; input content is never written to audit logs.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpTerminalInput) (*mcp.CallToolResult, map[string]string, error) {
+		if err := require("exec"); err != nil {
+			return nil, nil, err
+		}
+		if len(in.Data) > 16<<10 {
+			return nil, nil, errors.New("terminal input exceeds 16 KiB")
+		}
+		var hostID, connectionType, state string
+		if err := h.db.QueryRowContext(ctx, `SELECT s.host_id::text,s.transport_type,s.state FROM terminal_sessions s JOIN hosts h ON h.id=s.host_id WHERE s.id=$1 AND s.user_id=$2`, in.SessionID, auth.userID).Scan(&hostID, &connectionType, &state); err != nil {
+			return nil, nil, errors.New("terminal session not found")
+		}
+		if !mcpTokenHostAllowed(ctx, h.db, auth, hostID) {
+			return nil, nil, errors.New("MCP token is not allowed to access this host")
+		}
+		if state != "active" {
+			return nil, nil, errors.New("terminal session is not active")
+		}
+		inputHash := sha256.Sum256([]byte(in.Data))
+		inputPayload := map[string]any{"session_id": in.SessionID, "sha256": hex.EncodeToString(inputHash[:]), "bytes": len(in.Data)}
+		if err := authorizeMutation(ctx, "terminal_session_write", hostID, in.ApprovalID, inputPayload, map[string]any{"session_id": in.SessionID, "input_sha256": hex.EncodeToString(inputHash[:]), "input_bytes": len(in.Data)}); err != nil {
+			return nil, nil, err
+		}
+		if active, ok := h.sessions.Get(in.SessionID); ok {
+			if err := active.WriteInput([]byte(in.Data)); err != nil {
+				return nil, nil, err
+			}
+		} else if connectionType == "agent" {
+			if _, err := h.db.ExecContext(ctx, `INSERT INTO agent_terminal_io(session_id,direction,data) VALUES($1,'input',$2)`, in.SessionID, base64.StdEncoding.EncodeToString([]byte(in.Data))); err != nil {
+				return nil, nil, err
+			}
+		} else {
+			return nil, nil, errors.New("terminal session is no longer writable")
+		}
+		metadata := terminal.InputAuditMetadata([]byte(in.Data))
+		audit(ctx, "terminal_session_write", hostID, map[string]any{"session_id": in.SessionID, "input_bytes": metadata["input_bytes"]})
+		return nil, map[string]string{"status": "sent"}, nil
+	})
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "terminal_session_read", Title: "Read interactive terminal output", Description: "Read new output from an owned interactive SSH or Agent terminal session using a monotonically increasing cursor. Requires read scope; wait_ms is bounded to 1000.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpTerminalReadInput) (*mcp.CallToolResult, mcpTerminalReadOutput, error) {
+		if err := require("read"); err != nil {
+			return nil, mcpTerminalReadOutput{}, err
+		}
+		if in.Cursor < 0 {
+			return nil, mcpTerminalReadOutput{}, errors.New("cursor must be non-negative")
+		}
+		if in.WaitMS < 0 || in.WaitMS > 1000 {
+			return nil, mcpTerminalReadOutput{}, errors.New("wait_ms must be between 0 and 1000")
+		}
+		var hostID, connectionType, state string
+		if err := h.db.QueryRowContext(ctx, `SELECT s.host_id::text,s.transport_type,s.state FROM terminal_sessions s JOIN hosts h ON h.id=s.host_id WHERE s.id=$1 AND s.user_id=$2`, in.SessionID, auth.userID).Scan(&hostID, &connectionType, &state); err != nil {
+			return nil, mcpTerminalReadOutput{}, errors.New("terminal session not found")
+		}
+		if !mcpTokenHostAllowed(ctx, h.db, auth, hostID) {
+			return nil, mcpTerminalReadOutput{}, errors.New("MCP token is not allowed to access this host")
+		}
+		out := mcpTerminalReadOutput{SessionID: in.SessionID, Cursor: in.Cursor, State: state}
+		var output strings.Builder
+		if connectionType == "agent" {
+			rows, err := h.db.QueryContext(ctx, `SELECT id,data FROM agent_terminal_io WHERE session_id=$1 AND direction='output' AND id>$2 ORDER BY id LIMIT 256`, in.SessionID, in.Cursor)
+			if err != nil {
+				return nil, mcpTerminalReadOutput{}, err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var id int64
+				var encoded string
+				if err := rows.Scan(&id, &encoded); err != nil {
+					return nil, mcpTerminalReadOutput{}, err
+				}
+				decoded, err := base64.StdEncoding.DecodeString(encoded)
+				if err != nil {
+					return nil, mcpTerminalReadOutput{}, errors.New("stored Agent terminal output is invalid")
+				}
+				output.Write(decoded)
+				out.Cursor = id
+			}
+			if err := rows.Err(); err != nil {
+				return nil, mcpTerminalReadOutput{}, err
+			}
+		} else if active, ok := h.sessions.Get(in.SessionID); ok {
+			deadline := time.NewTimer(time.Duration(in.WaitMS) * time.Millisecond)
+			defer deadline.Stop()
+			ticker := time.NewTicker(20 * time.Millisecond)
+			defer ticker.Stop()
+		readLoop:
+			for {
+				chunk, next := active.ReadOutputSince(in.Cursor, 64<<10)
+				if len(chunk) > 0 {
+					output.Write(chunk)
+					out.Cursor = next
+					break readLoop
+				}
+				if in.WaitMS == 0 {
+					break readLoop
+				}
+				select {
+				case <-ticker.C:
+					continue
+				case <-deadline.C:
+					break readLoop
+				case <-active.Done():
+					out.State = "closed"
+					break readLoop
+				case <-ctx.Done():
+					return nil, mcpTerminalReadOutput{}, ctx.Err()
+				}
+			}
+		} else {
+			out.State = "closed"
+		}
+		out.Output = output.String()
+		audit(ctx, "terminal_session_read", hostID, map[string]any{"session_id": in.SessionID, "output_bytes": len(out.Output), "cursor": out.Cursor})
+		return nil, out, nil
+	})
+
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "terminal_session_resize", Title: "Resize interactive terminal", Description: "Resize an owned interactive terminal session. Requires exec scope.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpTerminalResizeInput) (*mcp.CallToolResult, map[string]string, error) {
+		if err := require("exec"); err != nil {
+			return nil, nil, err
+		}
+		size := terminal.Dimensions{Cols: in.Cols, Rows: in.Rows}
+		if err := size.Validate(); err != nil {
+			return nil, nil, err
+		}
+		var hostID, connectionType, state string
+		if err := h.db.QueryRowContext(ctx, `SELECT s.host_id::text,s.transport_type,s.state FROM terminal_sessions s JOIN hosts h ON h.id=s.host_id WHERE s.id=$1 AND s.user_id=$2`, in.SessionID, auth.userID).Scan(&hostID, &connectionType, &state); err != nil {
+			return nil, nil, errors.New("terminal session not found")
+		}
+		if !mcpTokenHostAllowed(ctx, h.db, auth, hostID) {
+			return nil, nil, errors.New("MCP token is not allowed to access this host")
+		}
+		if state != "active" {
+			return nil, nil, errors.New("terminal session is not active")
+		}
+		resizePayload := map[string]any{"session_id": in.SessionID, "cols": size.Cols, "rows": size.Rows}
+		if err := authorizeMutation(ctx, "terminal_session_resize", hostID, in.ApprovalID, resizePayload, resizePayload); err != nil {
+			return nil, nil, err
+		}
+		if active, ok := h.sessions.Get(in.SessionID); ok {
+			if err := active.Resize(size); err != nil {
+				return nil, nil, err
+			}
+		} else if connectionType == "agent" {
+			if _, err := h.db.ExecContext(ctx, `UPDATE terminal_sessions SET cols=$2,rows=$3 WHERE id=$1`, in.SessionID, size.Cols, size.Rows); err != nil {
+				return nil, nil, err
+			}
+		} else {
+			return nil, nil, errors.New("terminal session is no longer active")
+		}
+		audit(ctx, "terminal_session_resize", hostID, map[string]any{"session_id": in.SessionID, "cols": size.Cols, "rows": size.Rows})
+		return nil, map[string]string{"status": "resized"}, nil
+	})
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "terminal_session_close", Title: "Close interactive terminal", Description: "Close an owned interactive terminal session. Requires exec scope and approval when enabled for the token.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpSessionInput) (*mcp.CallToolResult, map[string]string, error) {
+		if err := require("exec"); err != nil {
+			return nil, nil, err
+		}
+		var hostID string
+		if err := h.db.QueryRowContext(ctx, `SELECT host_id::text FROM terminal_sessions WHERE id=$1 AND user_id=$2`, in.SessionID, auth.userID).Scan(&hostID); err != nil {
+			return nil, nil, errors.New("terminal session not found")
+		}
+		if !mcpTokenHostAllowed(ctx, h.db, auth, hostID) {
+			return nil, nil, errors.New("MCP token is not allowed to access this host")
+		}
+		closePayload := map[string]any{"session_id": in.SessionID}
+		if err := authorizeMutation(ctx, "terminal_session_close", hostID, in.ApprovalID, closePayload, closePayload); err != nil {
+			return nil, nil, err
+		}
+		h.sessions.Close(in.SessionID)
+		h.closeMCPTunnelSession(in.SessionID)
+		h.markTerminalClosed(in.SessionID)
+		if _, err := h.db.ExecContext(ctx, `UPDATE terminal_sessions SET state='closed',ended_at=COALESCE(ended_at,now()) WHERE id=$1 AND user_id=$2`, in.SessionID, auth.userID); err != nil {
+			return nil, nil, err
+		}
+		h.mcpSessionMu.Lock()
+		delete(h.mcpSessionOwners, in.SessionID)
+		delete(h.mcpSessionCursors, in.SessionID)
+		h.mcpSessionMu.Unlock()
+		audit(ctx, "terminal_session_close", hostID, map[string]any{"session_id": in.SessionID})
+		return nil, map[string]string{"status": "closed"}, nil
+	})
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "terminal_tunnels_list", Title: "List terminal port forwards", Description: "List active port-forwarding tunnels for an owned SSH or hybrid Agent session. Requires read scope.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpSessionInput) (*mcp.CallToolResult, []terminal.TunnelInfo, error) {
+		if err := require("read"); err != nil {
+			return nil, nil, err
+		}
+		var hostID string
+		if err := h.db.QueryRowContext(ctx, `SELECT host_id::text FROM terminal_sessions WHERE id=$1 AND user_id=$2`, in.SessionID, auth.userID).Scan(&hostID); err != nil {
+			return nil, nil, errors.New("terminal session not found")
+		}
+		if !mcpTokenHostAllowed(ctx, h.db, auth, hostID) {
+			return nil, nil, errors.New("MCP token is not allowed to access this host")
+		}
+		active, ok := h.getMCPTunnelSession(in.SessionID)
+		if !ok {
+			var transportType string
+			_ = h.db.QueryRowContext(ctx, "SELECT transport_type FROM terminal_sessions WHERE id=$1", in.SessionID).Scan(&transportType)
+			if transportType == "agent" {
+				return nil, []terminal.TunnelInfo{}, nil
+			}
+			return nil, nil, errors.New("terminal session is not active or does not support local tunnel control")
+		}
+		return nil, active.ListTunnels(), nil
+	})
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "terminal_tunnel_create", Title: "Create terminal port forward", Description: "Create a local, remote, or SOCKS tunnel attached to an owned SSH or hybrid Agent session; hybrid Agent PTYs use an SSH sidecar for forwarding. Requires exec scope. Public remote binds require explicit allow_public_bind=true.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpTerminalTunnelInput) (*mcp.CallToolResult, terminal.TunnelInfo, error) {
+		if err := require("exec"); err != nil {
+			return nil, terminal.TunnelInfo{}, err
+		}
+		var hostID string
+		if err := h.db.QueryRowContext(ctx, `SELECT host_id::text FROM terminal_sessions WHERE id=$1 AND user_id=$2 AND state='active'`, in.SessionID, auth.userID).Scan(&hostID); err != nil {
+			return nil, terminal.TunnelInfo{}, errors.New("active terminal session not found")
+		}
+		if !mcpTokenHostAllowed(ctx, h.db, auth, hostID) {
+			return nil, terminal.TunnelInfo{}, errors.New("MCP token is not allowed to access this host")
+		}
+		tunnelPayload := map[string]any{"session_id": in.SessionID, "config": in.Config}
+		if err := authorizeMutation(ctx, "terminal_tunnel_create", hostID, in.ApprovalID, tunnelPayload, tunnelPayload); err != nil {
+			return nil, terminal.TunnelInfo{}, err
+		}
+		active, ok := h.getMCPTunnelSession(in.SessionID)
+		if !ok {
+			var transportType string
+			_ = h.db.QueryRowContext(ctx, "SELECT transport_type FROM terminal_sessions WHERE id=$1", in.SessionID).Scan(&transportType)
+			if transportType == "agent" {
+				var err error
+				active, err = h.ensureMCPTunnelSession(ctx, auth.userID, in.SessionID, hostID)
+				if err != nil {
+					return nil, terminal.TunnelInfo{}, err
+				}
+				ok = active != nil
+			}
+		}
+		if !ok {
+			return nil, terminal.TunnelInfo{}, errors.New("SSH tunnel channel is unavailable for this device")
+		}
+		info, err := active.AddTunnel(in.Config)
+		if err != nil {
+			return nil, terminal.TunnelInfo{}, err
+		}
+		audit(ctx, "terminal_tunnel_create", hostID, map[string]any{"session_id": in.SessionID, "tunnel_id": info.ID, "type": info.Type, "address": info.Address, "public_bind_approved": info.AllowPublicBind})
+		return nil, info, nil
+	})
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "terminal_tunnel_close", Title: "Close terminal port forward", Description: "Close an active port-forwarding tunnel on an owned SSH or hybrid Agent session. Requires exec scope.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpTerminalTunnelInput) (*mcp.CallToolResult, map[string]string, error) {
+		if err := require("exec"); err != nil {
+			return nil, nil, err
+		}
+		var hostID string
+		if err := h.db.QueryRowContext(ctx, `SELECT host_id::text FROM terminal_sessions WHERE id=$1 AND user_id=$2`, in.SessionID, auth.userID).Scan(&hostID); err != nil {
+			return nil, nil, errors.New("terminal session not found")
+		}
+		if !mcpTokenHostAllowed(ctx, h.db, auth, hostID) {
+			return nil, nil, errors.New("MCP token is not allowed to access this host")
+		}
+		tunnelPayload := map[string]any{"session_id": in.SessionID, "tunnel_id": in.TunnelID}
+		if err := authorizeMutation(ctx, "terminal_tunnel_close", hostID, in.ApprovalID, tunnelPayload, tunnelPayload); err != nil {
+			return nil, nil, err
+		}
+		active, ok := h.getMCPTunnelSession(in.SessionID)
+		if !ok {
+			return nil, nil, errors.New("SSH tunnel channel is not open")
+		}
+		if !active.CloseTunnel(in.TunnelID) {
+			return nil, nil, errors.New("tunnel not found")
+		}
+		audit(ctx, "terminal_tunnel_close", hostID, map[string]any{"session_id": in.SessionID, "tunnel_id": in.TunnelID})
+		return nil, map[string]string{"status": "closed"}, nil
 	})
 	return server
 }

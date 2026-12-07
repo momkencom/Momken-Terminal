@@ -23,3 +23,12 @@ export function filterWorkspaceItems<T extends string>(
     ),
   );
 }
+
+export const primaryWorkspaceSections = ["connect", "hosts", "agents", "device", "docker", "databases", "processes", "settings"] as const;
+
+export type WorkspaceSection = (typeof primaryWorkspaceSections)[number];
+
+export function getWorkspaceSectionFromSearch(search: string): WorkspaceSection | undefined {
+  const candidate = new URLSearchParams(search).get("section");
+  return primaryWorkspaceSections.find((section) => section === candidate);
+}

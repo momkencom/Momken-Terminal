@@ -8,6 +8,7 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
+      - /home/barakanid/momken_projects/momken-health/web/marketing/dist:/srv/momken-health:ro
 volumes:
   caddy_data:
   caddy_config:

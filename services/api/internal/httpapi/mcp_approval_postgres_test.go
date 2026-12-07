@@ -345,6 +345,9 @@ func TestMCPApprovalPostgresGatesRealSSHExecutionAndAuditsSafely(t *testing.T) {
 	}
 	f.handler.encryptionKey = key
 	f.handler.sessions = terminal.NewManager("")
+	if _, err := f.db.Exec(`INSERT INTO mcp_token_hosts(token_id,host_id) VALUES($1,$2)`, f.auth.tokenID, hostID); err != nil {
+		t.Fatal(err)
+	}
 	f.auth.hostRestrictionsEnabled = true
 	f.auth.allowedHosts = []string{hostID}
 	f.auth.requireApproval = true
@@ -475,6 +478,9 @@ func TestMCPApprovalPostgresGatesRealSFTPWriteAndCreatesVerifiedBackup(t *testin
 	}
 	f.handler.encryptionKey = key
 	f.handler.sessions = terminal.NewManager("")
+	if _, err := f.db.Exec(`INSERT INTO mcp_token_hosts(token_id,host_id) VALUES($1,$2)`, f.auth.tokenID, hostID); err != nil {
+		t.Fatal(err)
+	}
 	f.auth.hostRestrictionsEnabled = true
 	f.auth.allowedHosts = []string{hostID}
 	f.auth.requireApproval = true

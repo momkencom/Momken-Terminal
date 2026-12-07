@@ -3,31 +3,34 @@
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 import {
   Activity,
-  ArrowDownUp,
-  Bell,
+  Settings,
+  Boxes,
+  Database,
   ChevronDown,
+  Cloud,
   Command,
-  Folder,
   Globe2,
   Moon,
-  Plus,
   Server,
   ShieldCheck,
   Sun,
-  TerminalSquare,
 } from "lucide-react";
 import { useTheme } from "next-themes";
 import { toast } from "sonner";
-import { TerminalWorkspace } from "@/components/terminal-workspace";
-import { FileBrowser } from "@/components/file-browser";
-import { HostKeyManager } from "@/components/host-key-manager";
 import { MCPTokenManager } from "@/components/mcp-token-manager";
+import { OAuthConnectionsManager } from "@/components/oauth-connections-manager";
+import { EmailDeliverySettings } from "@/components/email-delivery-settings";
 import { AgentManager } from "@/components/agent-manager";
 import { DeviceOverview } from "@/components/device-overview";
-import { InfrastructureDashboard } from "@/components/infrastructure-dashboard";
+import { DeviceOperations } from "@/components/device-operations";
+import { isApiReachable } from "@/lib/api-health";
+import { getProfileDisplayName, getProfileInitials } from "@/lib/profile";
+import { shouldShowSunIcon, useHydrated } from "@/lib/theme-hydration";
 import {
   filterWorkspaceItems,
+  getWorkspaceSectionFromSearch,
   getWorkspaceItem,
+  primaryWorkspaceSections,
 } from "@/lib/workspace-navigation";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import {
@@ -117,7 +120,7 @@ type Host = {
   notes: string;
   created_at: string;
   trusted_host_key_fingerprint?: string;
-  connection_type?: "ssh" | "agent";
+  connection_type?: "ssh" | "agent" | "hybrid";
   agent_online?: boolean;
 };
 
@@ -136,7 +139,7 @@ type SSHConfigEntry = {
   proxy_jump?: string[];
 };
 type Locale = "ar" | "en";
-type Section = "overview" | "hosts" | "terminal" | "files" | "agents";
+type Section = "hosts" | "agents" | "device" | "docker" | "databases" | "processes" | "connect" | "settings";
 
 const copy = {
   en: {
@@ -149,9 +152,14 @@ const copy = {
     tunnels: "Port forwarding",
     recordings: "Recordings",
     keys: "SSH keys",
-    agents: "AI agents & MCP",
+    agents: "MCP access",
+    agentConnect: "Connect Agent",
+    device: "Device overview",
+    docker: "Docker",
+    processes: "Processes",
     audit: "Audit log",
     settings: "Settings",
+    connectedApps: "Connected applications",
     workspace: "Workspace",
     subtitle: "Your infrastructure, connected.",
     welcome: "Infrastructure overview",
@@ -159,7 +167,7 @@ const copy = {
     addHost: "Add host",
     import: "Import",
     savedHosts: "Saved hosts",
-    hostDescription: "Your SSH connection inventory",
+    hostDescription: "Devices with SSH, Agent, or both connection channels",
     name: "Name",
     endpoint: "Endpoint",
     user: "User",
@@ -167,8 +175,8 @@ const copy = {
     created: "Added",
     noHosts: "No hosts saved yet",
     noHostsDesc:
-      "Add an SSH host to start building your infrastructure workspace.",
-    addFirst: "Add your first host",
+      "Enroll a device with Connector Agent to manage it from this account.",
+    addFirst: "Connect your first device",
     activeHosts: "Saved hosts",
     sessions: "Active sessions",
     services: "Workspace services",
@@ -249,9 +257,14 @@ const copy = {
     tunnels: "تحويل المنافذ",
     recordings: "التسجيلات",
     keys: "مفاتيح SSH",
-    agents: "وكلاء الذكاء الاصطناعي وMCP",
+    agents: "وصول MCP",
+    agentConnect: "ربط Agent",
+    device: "نظرة عامة على الجهاز",
+    docker: "حاويات Docker",
+    processes: "العمليات النشطة",
     audit: "سجل التدقيق",
     settings: "الإعدادات",
+    connectedApps: "التطبيقات المتصلة",
     workspace: "مساحة العمل",
     subtitle: "بنيتك التحتية، في مساحة عمل واحدة.",
     welcome: "نظرة عامة على البنية التحتية",
@@ -259,15 +272,15 @@ const copy = {
     addHost: "إضافة خادم",
     import: "استيراد",
     savedHosts: "الخوادم المحفوظة",
-    hostDescription: "قائمة اتصالات SSH الخاصة بك",
+    hostDescription: "الأجهزة المرتبطة عبر SSH أو Agent أو كليهما",
     name: "الاسم",
     endpoint: "العنوان",
     user: "المستخدم",
     auth: "المصادقة",
     created: "تاريخ الإضافة",
     noHosts: "لا توجد خوادم محفوظة بعد",
-    noHostsDesc: "أضف خادم SSH لبدء إعداد مساحة عمل البنية التحتية.",
-    addFirst: "أضف أول خادم",
+    noHostsDesc: "اربط جهازاً عبر Connector Agent لإدارته من هذا الحساب.",
+    addFirst: "اربط جهازك الأول",
     activeHosts: "الخوادم المحفوظة",
     sessions: "الجلسات النشطة",
     services: "خدمات مساحة العمل",
@@ -346,19 +359,31 @@ const navGroups: {
   {
     label: "WORKSPACE",
     items: [
-      { id: "overview", icon: Activity },
+      { id: "connect", icon: Cloud },
       { id: "hosts", icon: Server },
-      { id: "terminal", icon: TerminalSquare },
-      { id: "files", icon: Folder },
       { id: "agents", icon: Command },
+    ],
+  },
+  {
+    label: "ACCOUNT",
+    items: [{ id: "settings", icon: Settings }],
+  },
+  {
+    label: "OPERATIONS",
+    items: [
+      { id: "device", icon: Activity },
+      { id: "docker", icon: Boxes },
+      { id: "databases", icon: Database },
+      { id: "processes", icon: Activity },
     ],
   },
 ];
 
 export default function Home() {
   const [locale, setLocale] = useState<Locale>("ar");
-  const [section, setSection] = useState<Section>("overview");
-  const [preferredTerminalHost, setPreferredTerminalHost] = useState("");
+  const [section, setSection] = useState<Section>("connect");
+  const [preferredDeviceHost, setPreferredDeviceHost] = useState("");
+  const [agentHostToLink, setAgentHostToLink] = useState("");
   const [hosts, setHosts] = useState<Host[]>([]);
   const [sshKeys, setSSHKeys] = useState<SSHKeyOption[]>([]);
   const [selectedKeyID, setSelectedKeyID] = useState("");
@@ -374,20 +399,40 @@ export default function Home() {
   const [savingHost, setSavingHost] = useState(false);
   const [hostError, setHostError] = useState("");
   const [apiOnline, setApiOnline] = useState(false);
+  const [profile, setProfile] = useState<{ name: string; email: string }>({ name: "", email: "" });
   const { resolvedTheme, setTheme } = useTheme();
+  const themeMounted = useHydrated();
+
   const t = copy[locale];
   const isRTL = locale === "ar";
 
   useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const deepLinkedSection = getWorkspaceSectionFromSearch(window.location.search);
+      if (deepLinkedSection) setSection(deepLinkedSection);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
     let cancelled = false;
-    fetch("/api/v1/auth/me", { cache: "no-store" })
+    fetch("/api/v1", { cache: "no-store" })
       .then((response) => {
+        if (!cancelled) setApiOnline(isApiReachable(response.status));
+      })
+      .catch(() => {
+        if (!cancelled) setApiOnline(false);
+      });
+    fetch("/api/v1/auth/me", { cache: "no-store" })
+      .then(async (response) => {
         if (!response.ok) {
           window.location.replace(
-            `/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`,
+            "/login?next=" + encodeURIComponent(window.location.pathname + window.location.search),
           );
           return;
         }
+        const current = await response.json() as { name?: string; email?: string };
+        if (!cancelled) setProfile({ name: current.name ?? "", email: current.email ?? "" });
       })
       .catch(() => {
         window.location.replace("/login");
@@ -410,13 +455,9 @@ export default function Home() {
       .then((items) => {
         if (cancelled) return;
         setHosts(items);
-        setApiOnline(true);
       })
       .catch(() => {
-        if (!cancelled) {
-          setHosts([]);
-          setApiOnline(false);
-        }
+        if (!cancelled) setHosts([]);
       })
       .finally(() => {
         if (!cancelled) setLoadingHosts(false);
@@ -426,10 +467,12 @@ export default function Home() {
     };
   }, []);
 
+  // One host row is one device identity; Agent and SSH are capabilities on that row.
+  const agentHosts = hosts;
   const filteredHosts = useMemo(() => {
     const matches = new Set(
       filterWorkspaceItems(
-        hosts.map((host) => ({
+        agentHosts.map((host) => ({
           id: host.id,
           label: host.name,
           keywords: [
@@ -441,17 +484,20 @@ export default function Home() {
         query,
       ).map((item) => item.id),
     );
-    return hosts.filter((host) => matches.has(host.id));
-  }, [hosts, query]);
+    return agentHosts.filter((host) => matches.has(host.id));
+  }, [agentHosts, query]);
 
   const currentTitle =
     getWorkspaceItem(
       [
-        { id: "overview", label: t.overview },
         { id: "hosts", label: t.hosts },
-        { id: "terminal", label: t.terminal },
-        { id: "files", label: t.files },
         { id: "agents", label: t.agents },
+        { id: "connect", label: t.agentConnect },
+        { id: "device", label: t.device },
+        { id: "docker", label: t.docker },
+        { id: "databases", label: t.databases },
+        { id: "processes", label: t.processes },
+        { id: "settings", label: t.settings },
       ] satisfies { id: Section; label: string }[],
       section,
     )?.label ?? t.overview;
@@ -484,6 +530,8 @@ export default function Home() {
       const result = await response.json();
       if (!response.ok) throw new Error(result.error ?? t.saveError);
       setHosts((current) => [...current, result as Host]);
+      setAgentHostToLink((result as Host).id);
+      setSection("connect");
       setShowAddHost(false);
       setSelectedKeyID("");
       setSelectedJumpHostID("");
@@ -591,23 +639,6 @@ export default function Home() {
     }
   }
 
-  async function exportSSHConfig() {
-    try {
-      const response = await fetch("/api/v1/ssh-config/export", {
-        cache: "no-store",
-      });
-      if (!response.ok) throw new Error("Could not export SSH config");
-      const blob = await response.blob();
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = "momken-ssh-config";
-      anchor.click();
-      URL.revokeObjectURL(url);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Export failed");
-    }
-  }
 
   function navigate(next: Section) {
     setSection(next);
@@ -629,14 +660,14 @@ export default function Home() {
           <SidebarHeader className="gap-5 p-5">
             <div className="flex items-center gap-2.5 px-1">
               <div className="grid size-10 place-items-center rounded-2xl bg-primary text-primary-foreground shadow-sm">
-                <TerminalSquare className="size-5" />
+                <Cloud className="size-5" />
               </div>
               <div className="min-w-0 flex-1 group-data-[collapsible=icon]:hidden">
                 <div className="text-base font-bold tracking-tight">
                   momken<span className="text-primary">.</span>
                 </div>
                 <div className="text-[10px] font-semibold tracking-[0.22em] text-muted-foreground">
-                  TERMINAL
+                  INFRASTRUCTURE
                 </div>
               </div>
             </div>
@@ -652,7 +683,7 @@ export default function Home() {
                   {t.workspace}
                 </span>
                 <span className="block truncate text-[10px] text-muted-foreground">
-                  Momken infrastructure
+                  Devices & operations
                 </span>
               </span>
               <ChevronDown className="size-4 text-muted-foreground group-data-[collapsible=icon]:hidden" />
@@ -669,13 +700,14 @@ export default function Home() {
                           WORKSPACE: "مساحة العمل",
                           OPERATIONS: "العمليات",
                           AUTOMATION: "الأتمتة",
+                          ACCOUNT: "الحساب",
                         } as Record<string, string>
                       )[group.label]
                     : group.label}
                 </SidebarGroupLabel>
                 <SidebarGroupContent>
                   <SidebarMenu>
-                    {group.items.map((item) => {
+                    {group.items.filter((item) => primaryWorkspaceSections.includes(item.id as typeof primaryWorkspaceSections[number])).map((item) => {
                       const Icon = item.icon;
                       return (
                         <SidebarMenuItem key={item.id}>
@@ -716,14 +748,14 @@ export default function Home() {
             <Separator />
             <div className="flex items-center gap-2 px-1 py-1 group-data-[collapsible=icon]:justify-center">
               <div className="grid size-8 shrink-0 place-items-center rounded-full bg-primary/10 text-xs font-semibold text-primary">
-                BA
+                {getProfileInitials(profile.name, profile.email)}
               </div>
               <div className="min-w-0 flex-1 group-data-[collapsible=icon]:hidden">
                 <div className="truncate text-xs font-semibold">
-                  Momken Admin
+                  {getProfileDisplayName(profile)}
                 </div>
                 <div className="truncate text-[10px] text-muted-foreground">
-                  admin@momken.com
+                  {profile.email}
                 </div>
               </div>
               <Badge
@@ -737,16 +769,22 @@ export default function Home() {
         </Sidebar>
 
         <SidebarInset className="min-h-svh min-w-0 bg-muted/25">
-          <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-2 border-b bg-background/90 px-3 backdrop-blur-xl sm:px-5 lg:px-7">
-            <div className="flex min-w-0 items-center gap-3">
-              <SidebarTrigger />
-              <Separator orientation="vertical" className="h-5" />
-              <Breadcrumb>
+          <header className="sticky top-0 z-30 flex min-h-16 items-center justify-between gap-2 border-b bg-background/95 px-3 py-2 shadow-[0_1px_0_rgb(15_30_20/2%)] backdrop-blur-xl supports-[backdrop-filter]:bg-background/85 sm:px-5 lg:px-7">
+            <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
+              <SidebarTrigger className="size-10 shrink-0 rounded-xl" />
+              <Separator orientation="vertical" className="hidden h-6 sm:block" />
+              <div className="min-w-0 sm:hidden">
+                <p className="truncate text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
+                  Momken Terminal
+                </p>
+                <p className="truncate text-sm font-bold leading-5 text-foreground">
+                  {currentTitle}
+                </p>
+              </div>
+              <Breadcrumb className="hidden sm:flex">
                 <BreadcrumbList className="text-xs">
                   <BreadcrumbItem>
-                    <span className="text-muted-foreground">
-                      Momken Terminal
-                    </span>
+                    <span className="text-muted-foreground">Momken Terminal</span>
                   </BreadcrumbItem>
                   <BreadcrumbSeparator />
                   <BreadcrumbItem>
@@ -757,44 +795,62 @@ export default function Home() {
                 </BreadcrumbList>
               </Breadcrumb>
             </div>
-            <div className="flex items-center gap-1.5">
+
+            <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
               <Tooltip>
                 <TooltipTrigger
                   render={
                     <Button
                       variant="ghost"
                       size="icon"
-                      aria-label={t.notifications}
+                      className="size-10 rounded-xl"
+                      aria-label={t.appearance}
+                      onClick={() =>
+                        setTheme(resolvedTheme === "dark" ? "light" : "dark")
+                      }
                     />
                   }
                 >
-                  <Bell className="size-4" />
+                  {shouldShowSunIcon(themeMounted, resolvedTheme) ? <Sun className="size-[18px]" /> : <Moon className="size-[18px]" />}
                 </TooltipTrigger>
-                <TooltipContent>{t.notifications}</TooltipContent>
+                <TooltipContent>{t.appearance}</TooltipContent>
               </Tooltip>
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label={t.appearance}
-                onClick={() =>
-                  setTheme(resolvedTheme === "dark" ? "light" : "dark")
-                }
-              >
-                {resolvedTheme === "dark" ? <Sun /> : <Moon />}
-              </Button>
+
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="size-10 rounded-xl sm:hidden"
+                      aria-label={t.language}
+                      onClick={() => setLocale(isRTL ? "en" : "ar")}
+                    />
+                  }
+                >
+                  <Globe2 className="size-[18px]" />
+                </TooltipTrigger>
+                <TooltipContent>{t.language}</TooltipContent>
+              </Tooltip>
               <Button
                 variant="outline"
                 size="sm"
                 onClick={() => setLocale(isRTL ? "en" : "ar")}
-                className="gap-1.5"
+                className="hidden h-10 gap-1.5 rounded-xl px-3 sm:inline-flex"
               >
                 <Globe2 className="size-3.5" />
                 <span>{t.language}</span>
               </Button>
+
               <DropdownMenu>
                 <DropdownMenuTrigger
                   render={
-                    <Button variant="ghost" size="sm" className="gap-2 px-2" />
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="size-10 rounded-xl sm:w-auto sm:px-2"
+                      aria-label={locale === "ar" ? "قائمة الحساب" : "Account menu"}
+                    />
                   }
                 >
                   <Avatar size="sm">
@@ -803,15 +859,15 @@ export default function Home() {
                   <span className="hidden sm:inline">
                     {locale === "ar" ? "المسؤول" : "Admin"}
                   </span>
-                  <ChevronDown className="size-3.5 text-muted-foreground" />
+                  <ChevronDown className="hidden size-3.5 text-muted-foreground sm:block" />
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="min-w-48">
+                <DropdownMenuContent align="end" className="min-w-52">
                   <DropdownMenuLabel>
                     <span className="block text-xs font-semibold">
-                      Momken Admin
+                      {getProfileDisplayName(profile)}
                     </span>
                     <span className="block text-xs font-normal text-muted-foreground">
-                      admin@momken.com
+                      {profile.email}
                     </span>
                   </DropdownMenuLabel>
                   <DropdownMenuSeparator />
@@ -844,75 +900,47 @@ export default function Home() {
                   {currentTitle}
                 </h1>
                 <p className="max-w-2xl text-sm leading-6 text-muted-foreground">
-                  {section === "overview" ? t.subtitle : section === "hosts" ? t.hostDescription : currentTitle}
+                  {section === "hosts" ? t.hostDescription : currentTitle}
                 </p>
               </div>
               <div className="flex w-full flex-wrap gap-2 lg:w-auto lg:shrink-0">
-                {section === "overview" && (
-                  <>
-                    <Button variant="outline" className="min-h-10 flex-1 sm:flex-none" onClick={() => navigate("terminal")}>
-                      <TerminalSquare data-icon="inline-start" />
-                      {t.connect}
-                    </Button>
-                    <Button className="min-h-10 flex-1 sm:flex-none" onClick={() => { setHostError(""); setShowAddHost(true); }}>
-                      <Plus data-icon="inline-start" />
-                      {t.addHost}
-                    </Button>
-                  </>
-                )}
-                {section === "hosts" && (
-                  <>
-                    <Button variant="outline" className="min-h-10 flex-1 sm:flex-none" onClick={() => void exportSSHConfig()}>
-                      <ArrowDownUp data-icon="inline-start" />
-                      {t.exportConfig}
-                    </Button>
-                    <Button variant="outline" className="min-h-10 flex-1 sm:flex-none" onClick={() => { setSSHConfigText(""); setParsedSSHConfig([]); setShowSSHConfig(true); }}>
-                      <ArrowDownUp data-icon="inline-start" />
-                      {t.import}
-                    </Button>
-                    <Button className="min-h-10 flex-1 sm:flex-none" onClick={() => { setHostError(""); setShowAddHost(true); }}>
-                      <Plus data-icon="inline-start" />
-                      {t.addHost}
-                    </Button>
-                  </>
-                )}
               </div>
             </section>
 
-            {section === "overview" ? (
-              <InfrastructureDashboard
-                hosts={hosts}
-                loading={loadingHosts}
-                online={apiOnline}
-                locale={locale}
-                onNavigate={navigate}
-                onAddHost={() => {
-                  setHostError("");
-                  setShowAddHost(true);
-                }}
-              />
-            ) : section === "hosts" ? (
+            {section === "hosts" ? (
               <div className="space-y-6">
                 <DeviceOverview
-                  devices={hosts}
+                  devices={agentHosts}
                   filteredDevices={filteredHosts}
                   loading={loadingHosts}
                   online={apiOnline}
                   query={query}
                   locale={locale}
                   onQueryChange={setQuery}
-                  onAddDevice={() => {
-                    setHostError("");
-                    setShowAddHost(true);
+                  onAddAgent={() => navigate("connect")}
+                  onRenameDevice={async (id, name) => {
+                    const response = await fetch(`/api/v1/hosts/${encodeURIComponent(id)}/name`, {
+                      method: "PUT",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({ name }),
+                    });
+                    const body = await response.json().catch(() => ({})) as { error?: string; name?: string };
+                    if (!response.ok) throw new Error(body.error || "Could not rename device");
+                    setHosts((current) => current.map((host) => host.id === id ? { ...host, name: body.name || name } : host));
+                    toast.success(locale === "ar" ? "تم تغيير اسم الجهاز" : "Device name updated");
                   }}
-                  onImport={() => {
-                    setSSHConfigText("");
-                    setParsedSSHConfig([]);
-                    setShowSSHConfig(true);
+                  onDeleteDevice={async (id) => {
+                    const response = await fetch("/api/v1/hosts/" + encodeURIComponent(id), { method: "DELETE" });
+                    const body = await response.json().catch(() => ({})) as { error?: string };
+                    if (!response.ok) throw new Error(body.error || "Could not delete device");
+                    setHosts((current) => current.filter((host) => host.id !== id));
+                    toast.success(locale === "ar" ? "تم حذف الجهاز" : "Device deleted");
                   }}
-                  onExport={() => void exportSSHConfig()}
                   onRefresh={() => {
                     setLoadingHosts(true);
+                    fetch("/api/v1", { cache: "no-store" })
+                      .then((response) => setApiOnline(isApiReachable(response.status)))
+                      .catch(() => setApiOnline(false));
                     fetch("/api/v1/hosts", { cache: "no-store" })
                       .then((response) => {
                         if (!response.ok) throw new Error("API unavailable");
@@ -920,10 +948,8 @@ export default function Home() {
                       })
                       .then((items) => {
                         setHosts(items);
-                        setApiOnline(true);
                       })
                       .catch(() => {
-                        setApiOnline(false);
                         toast.error(
                           locale === "ar"
                             ? "تعذر تحديث الأجهزة"
@@ -932,34 +958,29 @@ export default function Home() {
                       })
                       .finally(() => setLoadingHosts(false));
                   }}
-                  onOpenTerminal={(id) => {
-                    setPreferredTerminalHost(id);
-                    setSection("terminal");
+                  onOpenOverview={(id) => {
+                    setPreferredDeviceHost(id);
+                    setSection("device");
                   }}
                 />
-                <HostKeyManager
-                  hosts={filteredHosts.map((host) => ({
-                    ...host,
-                    trusted_host_key_fingerprint:
-                      host.trusted_host_key_fingerprint,
-                  }))}
-                  locale={locale}
-                />
               </div>
-            ) : section === "terminal" ? (
-              <TerminalWorkspace
-                hosts={hosts}
-                locale={locale}
-                onAddHost={() => setShowAddHost(true)}
-                initialHostID={preferredTerminalHost}
-              />
-            ) : section === "files" ? (
-              <FileBrowser hosts={hosts} locale={locale} />
+            ) : section === "device" || section === "docker" || section === "databases" || section === "processes" ? (
+              <DeviceOperations hosts={agentHosts} locale={locale} view={section} initialHostID={preferredDeviceHost} onBack={() => navigate("hosts")} onNavigate={(next, hostID) => {
+                setPreferredDeviceHost(hostID);
+                setSection(next);
+              }} />
+            ) : section === "connect" ? (
+              <AgentManager
+              locale={locale}
+              initialHostID={agentHostToLink}
+              onAddSSHDevice={() => { setSection("hosts"); setShowAddHost(true); }}
+            />
             ) : section === "agents" ? (
-              <div className="space-y-8">
-                <AgentManager locale={locale} />
-                <Separator />
-                <MCPTokenManager locale={locale} />
+              <MCPTokenManager locale={locale} />
+            ) : section === "settings" ? (
+              <div className="space-y-6">
+                <EmailDeliverySettings locale={locale} />
+                <OAuthConnectionsManager locale={locale} />
               </div>
             ) : null}
             <footer className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t pt-4 text-xs text-muted-foreground">
@@ -973,13 +994,14 @@ export default function Home() {
         </SidebarInset>
         <nav
           aria-label={locale === "ar" ? "التنقل الرئيسي" : "Primary navigation"}
-          className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-4 gap-1 border-t bg-background/95 px-2 pt-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)] shadow-[0_-8px_28px_-18px_oklch(0.2_0.02_260/25%)] backdrop-blur-xl md:hidden"
+          className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 gap-1 border-t bg-background/95 px-2 pt-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)] shadow-[0_-8px_28px_-18px_oklch(0.2_0.02_260/25%)] backdrop-blur-xl md:hidden"
         >
           {([
-            { id: "overview" as const, icon: Activity, label: t.overview },
+            { id: "connect" as const, icon: Cloud, label: t.agentConnect },
             { id: "hosts" as const, icon: Server, label: t.hosts },
-            { id: "terminal" as const, icon: TerminalSquare, label: t.terminal },
-            { id: "files" as const, icon: Folder, label: t.files },
+            { id: "docker" as const, icon: Boxes, label: t.docker },
+            { id: "processes" as const, icon: Activity, label: t.processes },
+            { id: "settings" as const, icon: Settings, label: t.settings },
           ]).map((item) => {
             const Icon = item.icon;
             const active = section === item.id;
@@ -1177,7 +1199,6 @@ export default function Home() {
                   <SelectContent>
                     <SelectItem value="password">{t.password}</SelectItem>
                     <SelectItem value="private_key">{t.privateKey}</SelectItem>
-                    <SelectItem value="agent">{t.agent}</SelectItem>
                     <SelectItem value="vault_key">{t.vaultKey}</SelectItem>
                   </SelectContent>
                 </Select>

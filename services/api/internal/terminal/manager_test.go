@@ -24,3 +24,15 @@ func TestWriteInputRejectsOversizedChunk(t *testing.T) {
 		t.Fatalf("expected oversized input to be rejected, got %v", err)
 	}
 }
+
+func TestReadOutputSinceUsesStableCursorAndBoundedBuffer(t *testing.T) {
+	session := &Session{outputBuffer: []byte("0123456789"), outputOffset: 5, outputSequence: 15}
+	got, cursor := session.ReadOutputSince(7, 4)
+	if string(got) != "2345" || cursor != 11 {
+		t.Fatalf("ReadOutputSince = %q, %d; want %q, 11", got, cursor, "2345")
+	}
+	got, cursor = session.ReadOutputSince(0, 3)
+	if string(got) != "012" || cursor != 8 {
+		t.Fatalf("expired cursor result = %q, %d; want %q, 8", got, cursor, "012")
+	}
+}

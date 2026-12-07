@@ -98,7 +98,7 @@ func (h *Handler) createEphemeralDownload(w http.ResponseWriter, r *http.Request
 	var data []byte
 	var name string
 	if h.isAgentHost(r.Context(), host.ID) {
-		output, taskErr := h.runAgentFS(r.Context(), host, "fs_download", map[string]any{"path": input.Path, "max_bytes": 6 << 20})
+		output, taskErr := h.runAgentFS(r.Context(), host, "fs_download", map[string]any{"path": input.Path, "max_bytes": maxAgentDownloadBytes})
 		if taskErr != nil {
 			writeError(w, http.StatusBadGateway, taskErr.Error())
 			return

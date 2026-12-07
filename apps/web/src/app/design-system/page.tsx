@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useTheme } from "next-themes";
+import { shouldShowSunIcon, useHydrated } from "@/lib/theme-hydration";
 import {
   Activity,
   ArrowUpRight,
@@ -104,6 +105,7 @@ export default function DesignSystemPage() {
   const [density, setDensity] = useState<string[]>(["comfortable"]);
   const [showDetails, setShowDetails] = useState(false);
   const { resolvedTheme, setTheme } = useTheme();
+  const themeMounted = useHydrated();
   const [notifications, setNotifications] = useState(true);
 
   return (
@@ -140,7 +142,7 @@ export default function DesignSystemPage() {
                 setTheme(resolvedTheme === "dark" ? "light" : "dark")
               }
             >
-              {resolvedTheme === "dark" ? <Sun /> : <Moon />}
+              {shouldShowSunIcon(themeMounted, resolvedTheme) ? <Sun /> : <Moon />}
             </Button>
             <Button>
               <Command data-icon="inline-start" />

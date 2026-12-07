@@ -1,7 +1,6 @@
 "use client";
 
-import { type FormEvent, useState } from "react";
-import { useRouter } from "next/navigation";
+import { type FormEvent, useEffect, useState } from "react";
 import { Eye, EyeOff, ShieldCheck, TerminalSquare } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -28,14 +27,29 @@ import {
   InputGroupInput,
 } from "@/components/ui/input-group";
 import { Spinner } from "@/components/ui/spinner";
+import { getPostLoginDestination } from "@/lib/post-login-navigation";
 
 export default function LoginPage() {
-  const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [registrationEnabled, setRegistrationEnabled] = useState(false);
+  const demoLoginEnabled = process.env.NEXT_PUBLIC_DEMO_LOGIN_ENABLED === "true";
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/v1/auth/registration", { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((result) => {
+        if (active && result?.enabled === true) setRegistrationEnabled(true);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -49,13 +63,30 @@ export default function LoginPage() {
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error ?? "تعذر تسجيل الدخول");
-      const next = new URLSearchParams(window.location.search).get("next");
+      const destination = getPostLoginDestination(window.location.search);
       toast.success("تم تسجيل الدخول بنجاح");
-      router.replace(
-        next && next.startsWith("/") && !next.startsWith("//") ? next : "/",
-      );
+      // OAuth authorization is served through a Next.js rewrite to the API.
+      // A full navigation ensures the browser follows the API redirect instead
+      // of treating it as a client-side App Router transition.
+      window.location.replace(destination);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "تعذر تسجيل الدخول");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function demoLogin() {
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch("/api/demo-login", { method: "POST" });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error ?? "تعذر تسجيل دخول الديمو");
+      toast.success("تم تسجيل الدخول بحساب الديمو");
+      window.location.replace(getPostLoginDestination(window.location.search));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "تعذر تسجيل دخول الديمو");
     } finally {
       setBusy(false);
     }
@@ -135,7 +166,7 @@ export default function LoginPage() {
                   </InputGroupAddon>
                 </InputGroup>
                 <FieldDescription>
-                  استخدم بيانات حساب الإدارة المفعّل على الخادم.
+                  استخدم البريد وكلمة المرور المرتبطين بحسابك.
                 </FieldDescription>
               </Field>
               {error && (
@@ -154,13 +185,30 @@ export default function LoginPage() {
                 )}
                 {busy ? "جارٍ التحقق…" : "تسجيل الدخول"}
               </Button>
+              {demoLoginEnabled && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="w-full"
+                  disabled={busy}
+                  onClick={demoLogin}
+                >
+                  {busy ? <Spinner data-icon="inline-start" /> : <TerminalSquare data-icon="inline-start" />}
+                  Demo Login Admin
+                </Button>
+              )}
             </FieldGroup>
           </form>
         </CardContent>
-        <CardFooter className="justify-center border-t bg-muted/20 px-6 py-4 sm:px-8">
+        <CardFooter className="flex-col justify-center gap-2 border-t bg-muted/20 px-6 py-4 sm:px-8">
           <p className="text-center text-xs text-muted-foreground">
             جلسة آمنة · بيانات اعتماد مشفّرة · وصول محكوم الصلاحيات
           </p>
+          {registrationEnabled && (
+            <a href="/register" className="text-sm text-primary underline-offset-4 hover:underline">
+              ليس لديك حساب؟ إنشاء حساب جديد
+            </a>
+          )}
         </CardFooter>
       </Card>
     </main>

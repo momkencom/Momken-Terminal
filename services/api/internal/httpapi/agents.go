@@ -16,7 +16,8 @@ import (
 )
 
 type agentEnrollmentInput struct {
-	Name string `json:"name"`
+	Name   string `json:"name,omitempty"`
+	HostID string `json:"host_id"`
 }
 type agentEnrollInput struct {
 	Code    string `json:"code"`
@@ -36,6 +37,16 @@ type agentResultInput struct {
 	Error    string `json:"error"`
 }
 
+func validateAgentEnrollmentTarget(hostID, connectionType, authType string) error {
+	if strings.TrimSpace(hostID) == "" {
+		return errors.New("add an SSH device before enrolling an Agent")
+	}
+	if connectionType != "ssh" || authType == "agent" {
+		return errors.New("select an SSH-only device without an Agent channel")
+	}
+	return nil
+}
+
 func randomAgentSecret(prefix string, bytes int) (string, error) {
 	buf := make([]byte, bytes)
 	if _, err := rand.Read(buf); err != nil {
@@ -51,8 +62,9 @@ func (h *Handler) createAgentEnrollment(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	in.Name = strings.TrimSpace(in.Name)
-	if in.Name == "" || len(in.Name) > 100 {
-		writeError(w, 400, "device name is required (max 100 characters)")
+	in.HostID = strings.TrimSpace(in.HostID)
+	if in.HostID == "" || len(in.Name) > 100 {
+		writeError(w, 400, "host_id is required; add an SSH device first")
 		return
 	}
 	userID, err := h.localUserID(r.Context())
@@ -65,7 +77,17 @@ func (h *Handler) createAgentEnrollment(w http.ResponseWriter, r *http.Request) 
 		writeError(w, 500, "could not create enrollment code")
 		return
 	}
-	_, err = h.db.ExecContext(r.Context(), `INSERT INTO agent_enrollments(user_id,name,code_hash,expires_at) VALUES($1,$2,$3,now()+interval '10 minutes')`, userID, in.Name, agentprotocol.TokenHash(code))
+	var hostName, connectionType, authType string
+	if err := h.db.QueryRowContext(r.Context(), `SELECT name,connection_type,auth_type FROM hosts WHERE id=$1 AND user_id=$2`, in.HostID, userID).Scan(&hostName, &connectionType, &authType); err != nil {
+		writeError(w, 404, "SSH device not found")
+		return
+	}
+	if err := validateAgentEnrollmentTarget(in.HostID, connectionType, authType); err != nil {
+		writeError(w, 409, err.Error())
+		return
+	}
+	in.Name = hostName
+	_, err = h.db.ExecContext(r.Context(), `INSERT INTO agent_enrollments(user_id,name,host_id,code_hash,expires_at) VALUES($1,$2,NULLIF($3,'')::uuid,$4,now()+interval '10 minutes')`, userID, in.Name, in.HostID, agentprotocol.TokenHash(code))
 	if err != nil {
 		writeError(w, 500, "could not create enrollment")
 		return
@@ -89,11 +111,15 @@ func (h *Handler) enrollAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	var enrollmentID, userID, name string
-	err = tx.QueryRowContext(r.Context(), `SELECT id::text,user_id::text,name FROM agent_enrollments WHERE code_hash=$1 AND consumed_at IS NULL AND expires_at>now() FOR UPDATE`, agentprotocol.TokenHash(in.Code)).Scan(&enrollmentID, &userID, &name)
+	var enrollmentID, userID, linkedHostID string
+	err = tx.QueryRowContext(r.Context(), `SELECT id::text,user_id::text,COALESCE(host_id::text,'') FROM agent_enrollments WHERE code_hash=$1 AND consumed_at IS NULL AND expires_at>now() FOR UPDATE`, agentprotocol.TokenHash(in.Code)).Scan(&enrollmentID, &userID, &linkedHostID)
 
 	if err != nil {
 		writeError(w, 401, "enrollment code is invalid, expired, or already used")
+		return
+	}
+	if linkedHostID == "" {
+		writeError(w, http.StatusConflict, "enrollment must be linked to an existing SSH device")
 		return
 	}
 	token, err := randomAgentSecret("mta_", 36)
@@ -102,7 +128,13 @@ func (h *Handler) enrollAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var hostID string
-	err = tx.QueryRowContext(r.Context(), `INSERT INTO hosts(user_id,name,hostname,port,username,auth_type,connection_type,agent_token_hash,notes) VALUES($1,$2,'agent',22,'agent','agent','agent',$3,'Outbound Momken Terminal Agent') RETURNING id::text`, userID, name, agentprotocol.TokenHash(token)).Scan(&hostID)
+	if linkedHostID != "" {
+		err = tx.QueryRowContext(r.Context(), `UPDATE hosts SET connection_type='hybrid',agent_token_hash=$3,agent_last_seen_at=NULL,agent_version=NULL WHERE id=$1 AND user_id=$2 AND connection_type='ssh' AND agent_token_hash IS NULL RETURNING id::text`, linkedHostID, userID, agentprotocol.TokenHash(token)).Scan(&hostID)
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusConflict, "SSH device already has an Agent channel or is no longer available")
+			return
+		}
+	}
 	if err != nil {
 		writeError(w, 500, "could not register device")
 		return
@@ -124,7 +156,7 @@ func (h *Handler) authenticateAgent(r *http.Request) (string, error) {
 		return "", errors.New("missing agent bearer token")
 	}
 	var hostID string
-	err := h.db.QueryRowContext(r.Context(), `UPDATE hosts SET agent_last_seen_at=now(),agent_version=COALESCE(NULLIF($2,''),agent_version) WHERE agent_token_hash=$1 AND connection_type='agent' RETURNING id::text`, agentprotocol.TokenHash(auth), r.Header.Get("X-Momken-Agent-Version")).Scan(&hostID)
+	err := h.db.QueryRowContext(r.Context(), `UPDATE hosts SET agent_last_seen_at=now(),agent_version=COALESCE(NULLIF($2,''),agent_version) WHERE agent_token_hash=$1 AND connection_type IN ('agent','hybrid') RETURNING id::text`, agentprotocol.TokenHash(auth), r.Header.Get("X-Momken-Agent-Version")).Scan(&hostID)
 	return hostID, err
 }
 
@@ -135,7 +167,7 @@ func (h *Handler) agentNext(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var item agentCommandResult
-	err = h.db.QueryRowContext(r.Context(), `WITH next AS (SELECT id FROM agent_commands WHERE host_id=$1 AND state='queued' ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE agent_commands c SET state='running',started_at=now() FROM next WHERE c.id=next.id RETURNING c.id::text,c.command,c.timeout_seconds,c.task_kind,c.payload`, hostID).Scan(&item.ID, &item.Command, &item.TimeoutSeconds)
+	err = h.db.QueryRowContext(r.Context(), `WITH next AS (SELECT id FROM agent_commands WHERE host_id=$1 AND state='queued' ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE agent_commands c SET state='running',started_at=now() FROM next WHERE c.id=next.id RETURNING c.id::text,c.command,c.timeout_seconds,c.task_kind,c.payload`, hostID).Scan(&item.ID, &item.Command, &item.TimeoutSeconds, &item.TaskKind, &item.Payload)
 	if errors.Is(err, sql.ErrNoRows) {
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -154,12 +186,21 @@ func (h *Handler) agentResult(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in agentResultInput
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 10<<20)).Decode(&in); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAgentResultRequestBodyBytes)).Decode(&in); err != nil {
 		writeError(w, 400, "invalid command result")
 		return
 	}
-	if len(in.Output) > 8<<20 {
-		writeError(w, 400, "agent task output exceeds 8 MiB")
+	var taskKind string
+	if err := h.db.QueryRowContext(r.Context(), `SELECT task_kind FROM agent_commands WHERE id=$1 AND host_id=$2 AND state='running'`, in.ID, hostID).Scan(&taskKind); err != nil {
+		writeError(w, 404, "command not found")
+		return
+	}
+	maxOutputBytes := 8 << 20
+	if taskKind == "fs_download" {
+		maxOutputBytes = maxAgentResultOutputBytes
+	}
+	if len(in.Output) > maxOutputBytes {
+		writeError(w, 400, fmt.Sprintf("agent task output exceeds %d MiB", maxOutputBytes>>20))
 		return
 	}
 	result, err := h.db.ExecContext(r.Context(), `UPDATE agent_commands SET state=CASE WHEN $3<>'' THEN 'failed' ELSE 'completed' END,output=$4,exit_code=$5,error=$3,completed_at=now() WHERE id=$1 AND host_id=$2 AND state='running'`, in.ID, hostID, in.Error, in.Output, in.ExitCode)
@@ -175,13 +216,26 @@ func (h *Handler) agentResult(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (h *Handler) hybridAgentHeartbeatFresh(ctx context.Context, hostID, userID string) (bool, error) {
+	var connectionType string
+	var fresh bool
+	err := h.db.QueryRowContext(ctx, `SELECT connection_type,COALESCE(agent_last_seen_at>now()-interval '20 seconds',false) FROM hosts WHERE id=$1 AND user_id=$2`, hostID, userID).Scan(&connectionType, &fresh)
+	if err != nil {
+		return false, err
+	}
+	if connectionType != "hybrid" {
+		return true, nil
+	}
+	return fresh, nil
+}
+
 func (h *Handler) runAgentCommand(ctx context.Context, hostID, userID, command string, timeout time.Duration) (string, int, error) {
 	if err := agentprotocol.ValidateCommand(command); err != nil {
 		return "", -1, err
 	}
 	timeout = agentprotocol.ClampTimeout(timeout)
 	var id string
-	err := h.db.QueryRowContext(ctx, `INSERT INTO agent_commands(host_id,user_id,command,timeout_seconds) VALUES($1,$2,$3,$4) RETURNING id::text`, hostID, userID, command, int(timeout.Seconds())).Scan(&id)
+	err := h.db.QueryRowContext(ctx, "INSERT INTO agent_commands(host_id,user_id,command,timeout_seconds) VALUES($1,$2,$3,$4) RETURNING id::text", hostID, userID, command, int(timeout.Seconds())).Scan(&id)
 	if err != nil {
 		return "", -1, err
 	}
@@ -194,12 +248,39 @@ func (h *Handler) runAgentCommand(ctx context.Context, hostID, userID, command s
 		case <-ctx.Done():
 			return "", -1, ctx.Err()
 		case <-deadline.C:
-			_, _ = h.db.ExecContext(ctx, `UPDATE agent_commands SET state='expired',completed_at=now() WHERE id=$1 AND state IN ('queued','running')`, id)
-			return "", -1, errors.New("agent command timed out or device is offline")
+			var state, output, commandErr string
+			var code *int
+			err := h.db.QueryRowContext(ctx, "SELECT state,output,exit_code,error FROM agent_commands WHERE id=$1", id).Scan(&state, &output, &code, &commandErr)
+			if err == nil {
+				if state == "completed" {
+					if code == nil {
+						return output, 0, nil
+					}
+					return output, *code, nil
+				}
+				if state == "failed" {
+					return output, -1, errors.New(commandErr)
+				}
+				if state == "running" {
+					_, _ = h.db.ExecContext(ctx, "UPDATE agent_commands SET state='expired',completed_at=now(),error='Agent execution outcome unknown' WHERE id=$1 AND state='running'", id)
+					return "", -1, fmt.Errorf("%w: command was accepted by Agent but no result arrived", errAgentExecutionUnknown)
+				}
+			}
+			res, updateErr := h.db.ExecContext(ctx, "UPDATE agent_commands SET state='expired',completed_at=now() WHERE id=$1 AND state='queued'", id)
+			if updateErr != nil {
+				return "", -1, updateErr
+			}
+			if n, _ := res.RowsAffected(); n == 0 {
+				var currentState string
+				if stateErr := h.db.QueryRowContext(ctx, "SELECT state FROM agent_commands WHERE id=$1", id).Scan(&currentState); stateErr == nil && currentState == "running" {
+					return "", -1, fmt.Errorf("%w: command was accepted by Agent at timeout", errAgentExecutionUnknown)
+				}
+			}
+			return "", -1, fmt.Errorf("%w: command was not accepted before timeout", errAgentUnavailable)
 		case <-ticker.C:
 			var state, output, commandErr string
 			var code *int
-			err := h.db.QueryRowContext(ctx, `SELECT state,output,exit_code,error FROM agent_commands WHERE id=$1`, id).Scan(&state, &output, &code, &commandErr)
+			err := h.db.QueryRowContext(ctx, "SELECT state,output,exit_code,error FROM agent_commands WHERE id=$1", id).Scan(&state, &output, &code, &commandErr)
 			if err != nil {
 				return "", -1, err
 			}
@@ -213,26 +294,49 @@ func (h *Handler) runAgentCommand(ctx context.Context, hostID, userID, command s
 				return output, -1, errors.New(commandErr)
 			}
 			if state == "expired" {
-				return output, -1, errors.New("agent command expired")
+				if commandErr == "Agent execution outcome unknown" {
+					return output, -1, errAgentExecutionUnknown
+				}
+				return output, -1, errAgentUnavailable
+			}
+			if state == "queued" {
+				fresh, heartbeatErr := h.hybridAgentHeartbeatFresh(ctx, hostID, userID)
+				if heartbeatErr != nil {
+					return "", -1, heartbeatErr
+				}
+				if !fresh {
+					res, updateErr := h.db.ExecContext(ctx, "UPDATE agent_commands SET state='expired',completed_at=now() WHERE id=$1 AND state='queued'", id)
+					if updateErr != nil {
+						return "", -1, updateErr
+					}
+					if n, _ := res.RowsAffected(); n == 1 {
+						return "", -1, fmt.Errorf("%w: Agent heartbeat is stale before command acceptance", errAgentUnavailable)
+					}
+				}
 			}
 		}
 	}
 }
 
 func (h *Handler) runAgentTask(ctx context.Context, hostID, userID, kind string, payload any, timeout time.Duration) (string, error) {
-	if kind == "" || kind == "exec" {
-		return "", errors.New("filesystem task kind is required")
+	capability, supported := capabilityForAgentTask(kind)
+	if !supported || !agentSupportsCapability(capability) {
+		return "", fmt.Errorf("%w: task %q", errAgentCapabilityUnsupported, kind)
 	}
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return "", err
 	}
-	if len(data) > 8<<20 {
-		return "", errors.New("agent task payload exceeds 8 MiB")
+	maxPayloadBytes := 8 << 20
+	if kind == "fs_upload" {
+		maxPayloadBytes = maxAgentTaskPayloadBytes
+	}
+	if len(data) > maxPayloadBytes {
+		return "", fmt.Errorf("agent task payload exceeds %d MiB", maxPayloadBytes>>20)
 	}
 	seconds := int(agentprotocol.ClampTimeout(timeout).Seconds())
 	var id string
-	err = h.db.QueryRowContext(ctx, `INSERT INTO agent_commands(host_id,user_id,command,timeout_seconds,task_kind,payload) VALUES($1,$2,'',$3,$4,$5::jsonb) RETURNING id::text`, hostID, userID, seconds, kind, string(data)).Scan(&id)
+	err = h.db.QueryRowContext(ctx, "INSERT INTO agent_commands(host_id,user_id,command,timeout_seconds,task_kind,payload) VALUES($1,$2,'',$3,$4,$5::jsonb) RETURNING id::text", hostID, userID, seconds, kind, string(data)).Scan(&id)
 	if err != nil {
 		return "", err
 	}
@@ -245,12 +349,37 @@ func (h *Handler) runAgentTask(ctx context.Context, hostID, userID, kind string,
 		case <-ctx.Done():
 			return "", ctx.Err()
 		case <-deadline.C:
-			_, _ = h.db.ExecContext(ctx, `UPDATE agent_commands SET state='expired',completed_at=now() WHERE id=$1 AND state IN ('queued','running')`, id)
-			return "", errors.New("agent task timed out or device is offline")
+			var state, output, taskErr string
+			err := h.db.QueryRowContext(ctx, "SELECT state,output,error FROM agent_commands WHERE id=$1", id).Scan(&state, &output, &taskErr)
+			if err == nil {
+				if state == "completed" {
+					return output, nil
+				}
+				if state == "failed" {
+					if strings.HasPrefix(taskErr, "unsupported agent task ") {
+						return "", fmt.Errorf("%w: %s", errAgentCapabilityUnsupported, taskErr)
+					}
+					return "", errors.New(taskErr)
+				}
+				if state == "running" {
+					_, _ = h.db.ExecContext(ctx, "UPDATE agent_commands SET state='expired',completed_at=now(),error='Agent execution outcome unknown' WHERE id=$1 AND state='running'", id)
+					return "", fmt.Errorf("%w: task was accepted by Agent but no result arrived", errAgentExecutionUnknown)
+				}
+			}
+			res, updateErr := h.db.ExecContext(ctx, "UPDATE agent_commands SET state='expired',completed_at=now() WHERE id=$1 AND state='queued'", id)
+			if updateErr != nil {
+				return "", updateErr
+			}
+			if n, _ := res.RowsAffected(); n == 0 {
+				var currentState string
+				if stateErr := h.db.QueryRowContext(ctx, "SELECT state FROM agent_commands WHERE id=$1", id).Scan(&currentState); stateErr == nil && currentState == "running" {
+					return "", fmt.Errorf("%w: task was accepted by Agent at timeout", errAgentExecutionUnknown)
+				}
+			}
+			return "", fmt.Errorf("%w: task was not accepted before timeout", errAgentUnavailable)
 		case <-ticker.C:
 			var state, output, taskErr string
-			var code *int
-			err := h.db.QueryRowContext(ctx, `SELECT state,output,exit_code,error FROM agent_commands WHERE id=$1`, id).Scan(&state, &output, &code, &taskErr)
+			err := h.db.QueryRowContext(ctx, "SELECT state,output,error FROM agent_commands WHERE id=$1", id).Scan(&state, &output, &taskErr)
 			if err != nil {
 				return "", err
 			}
@@ -258,13 +387,111 @@ func (h *Handler) runAgentTask(ctx context.Context, hostID, userID, kind string,
 				return output, nil
 			}
 			if state == "failed" {
+				if strings.HasPrefix(taskErr, "unsupported agent task ") {
+					return "", fmt.Errorf("%w: %s", errAgentCapabilityUnsupported, taskErr)
+				}
 				return "", errors.New(taskErr)
 			}
 			if state == "expired" {
-				return "", errors.New("agent task expired")
+				if taskErr == "Agent execution outcome unknown" {
+					return output, errAgentExecutionUnknown
+				}
+				return "", errAgentUnavailable
+			}
+			if state == "queued" {
+				fresh, heartbeatErr := h.hybridAgentHeartbeatFresh(ctx, hostID, userID)
+				if heartbeatErr != nil {
+					return "", heartbeatErr
+				}
+				if !fresh {
+					res, updateErr := h.db.ExecContext(ctx, "UPDATE agent_commands SET state='expired',completed_at=now() WHERE id=$1 AND state='queued'", id)
+					if updateErr != nil {
+						return "", updateErr
+					}
+					if n, _ := res.RowsAffected(); n == 1 {
+						return "", fmt.Errorf("%w: Agent heartbeat is stale before task acceptance", errAgentUnavailable)
+					}
+				}
 			}
 		}
 	}
+}
+
+type updateHostNameInput struct {
+	Name string `json:"name"`
+}
+
+// updateHostName changes only the user-facing device label. Connection details,
+// credentials, host identity and Agent enrollment remain untouched.
+func (h *Handler) updateHostName(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	var input updateHostNameInput
+	if err := decoder.Decode(&input); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid device name payload")
+		return
+	}
+	if strings.TrimSpace(input.Name) == "" || len([]rune(strings.TrimSpace(input.Name))) > 100 {
+		writeError(w, http.StatusBadRequest, "device name must contain between 1 and 100 characters")
+		return
+	}
+	name := strings.TrimSpace(input.Name)
+	userID, err := h.localUserID(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "local user is not initialized")
+		return
+	}
+	result, err := h.db.ExecContext(r.Context(), `UPDATE hosts SET name=$1 WHERE id=$2 AND user_id=$3`, name, r.PathValue("id"), userID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not update device name")
+		return
+	}
+	updated, _ := result.RowsAffected()
+	if updated == 0 {
+		writeError(w, http.StatusNotFound, "device not found")
+		return
+	}
+	_, _ = h.db.ExecContext(r.Context(), `INSERT INTO audit_events(user_id,action,resource_type,resource_id,metadata) VALUES($1,'device.renamed','host',$2,jsonb_build_object('name',$3))`, userID, r.PathValue("id"), name)
+	writeJSON(w, http.StatusOK, map[string]string{"id": r.PathValue("id"), "name": name})
+}
+
+func (h *Handler) deleteHost(w http.ResponseWriter, r *http.Request) {
+	userID, err := h.localUserID(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "local user is not initialized")
+		return
+	}
+	var activeSessions int
+	if err := h.db.QueryRowContext(r.Context(), `SELECT count(*) FROM terminal_sessions WHERE host_id=$1 AND user_id=$2 AND state IN ('connecting','active')`, r.PathValue("id"), userID).Scan(&activeSessions); err != nil {
+		writeError(w, http.StatusInternalServerError, "could not check active device sessions")
+		return
+	}
+	if activeSessions > 0 {
+		writeError(w, http.StatusConflict, "close active terminal sessions before deleting this device")
+		return
+	}
+	var connectionType string
+	if err := h.db.QueryRowContext(r.Context(), `SELECT connection_type FROM hosts WHERE id=$1 AND user_id=$2`, r.PathValue("id"), userID).Scan(&connectionType); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			writeError(w, http.StatusNotFound, "device not found")
+		} else {
+			writeError(w, http.StatusInternalServerError, "could not load device")
+		}
+		return
+	}
+	result, err := h.db.ExecContext(r.Context(), `DELETE FROM hosts WHERE id=$1 AND user_id=$2`, r.PathValue("id"), userID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not delete device")
+		return
+	}
+	n, _ := result.RowsAffected()
+	if n == 0 {
+		writeError(w, http.StatusNotFound, "device not found")
+		return
+	}
+	_, _ = h.db.ExecContext(r.Context(), `INSERT INTO audit_events(user_id,action,resource_type,resource_id,metadata) VALUES($1,'device.deleted','host',$2,jsonb_build_object('connection_type',$3))`, userID, r.PathValue("id"), connectionType)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) revokeAgent(w http.ResponseWriter, r *http.Request) {
@@ -273,12 +500,20 @@ func (h *Handler) revokeAgent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "local user is not initialized")
 		return
 	}
-	result, err := h.db.ExecContext(r.Context(), `DELETE FROM hosts WHERE id=$1 AND user_id=$2 AND connection_type='agent'`, r.PathValue("id"), userID)
+	result, err := h.db.ExecContext(r.Context(), `UPDATE hosts SET connection_type='ssh',agent_token_hash=NULL,agent_last_seen_at=NULL,agent_version=NULL WHERE id=$1 AND user_id=$2 AND connection_type='hybrid' AND agent_token_hash IS NOT NULL`, r.PathValue("id"), userID)
 	if err != nil {
 		writeError(w, 500, "could not revoke agent")
 		return
 	}
 	n, _ := result.RowsAffected()
+	if n == 0 {
+		result, err = h.db.ExecContext(r.Context(), `DELETE FROM hosts WHERE id=$1 AND user_id=$2 AND connection_type='agent'`, r.PathValue("id"), userID)
+		if err != nil {
+			writeError(w, 500, "could not revoke agent")
+			return
+		}
+		n, _ = result.RowsAffected()
+	}
 	if n == 0 {
 		writeError(w, 404, "agent device not found")
 		return

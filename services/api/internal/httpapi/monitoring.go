@@ -37,10 +37,28 @@ func monitoringHistoryHours(hours int) (int, error) {
 	return hours, nil
 }
 
+func (h *Handler) runMonitoringCommand(ctx context.Context, host terminal.HostConfig, command string, timeout time.Duration) (string, int, bool, error) {
+	if !usesAgentChannel(host, CapabilitySystemMonitoring) {
+		return h.sessions.RunCommand(ctx, host, command, timeout)
+	}
+	if h.db == nil {
+		return "", -1, false, errors.New("database is unavailable")
+	}
+	var userID string
+	if err := h.db.QueryRowContext(ctx, `SELECT user_id::text FROM hosts WHERE id=$1`, host.ID).Scan(&userID); err != nil {
+		return "", -1, false, err
+	}
+	output, code, err := h.runAgentCommand(ctx, host.ID, userID, command, timeout)
+	if shouldFallbackToSSH(err) && host.ConnectionType == "hybrid" {
+		return h.sessions.RunCommand(ctx, host, command, timeout)
+	}
+	return output, code, false, err
+}
+
 func (h *Handler) collectHostMonitoring(ctx context.Context, host terminal.HostConfig) (monitoringSnapshot, error) {
 	out := monitoringSnapshot{CollectedAt: time.Now().UTC(), Processes: []mcpProcessOutput{}, Containers: []mcpDockerContainerOutput{}, Services: []mcpSystemdServiceOutput{}, Warnings: []string{}}
 	run := func(name, command string) (string, bool) {
-		text, code, truncated, err := h.sessions.RunCommand(ctx, host, command, 10*time.Second)
+		text, code, truncated, err := h.runMonitoringCommand(ctx, host, command, 10*time.Second)
 		if err != nil || code != 0 || truncated {
 			if err != nil {
 				out.Warnings = append(out.Warnings, fmt.Sprintf("%s: %v", name, err))
@@ -68,7 +86,7 @@ func (h *Handler) collectHostMonitoring(ctx context.Context, host terminal.HostC
 			out.Warnings = append(out.Warnings, "process list: invalid response")
 		}
 	}
-	if raw, ok := run("Docker containers", "docker ps --format '{{.ID}}\t{{.Image}}\t{{.Names}}\t{{.Status}}\t{{.Ports}}'"); ok {
+	if raw, ok := run("Docker containers", "docker ps -a --format '{{.ID}}\t{{.Image}}\t{{.Names}}\t{{.Status}}\t{{.Ports}}'"); ok {
 		if items, err := parseDockerContainers(raw); err == nil {
 			out.Containers = items
 		} else {
@@ -133,10 +151,6 @@ func (h *Handler) persistMonitoringSnapshot(ctx context.Context, userID, hostID 
 func (h *Handler) hostMonitoring(w http.ResponseWriter, r *http.Request) {
 	host, ok := h.ownedSSHHost(w, r)
 	if !ok {
-		return
-	}
-	if host.AuthType == "agent" {
-		writeError(w, http.StatusNotImplemented, "live resource monitoring currently requires a direct SSH device")
 		return
 	}
 	userID, err := h.localUserID(r.Context())
@@ -219,7 +233,7 @@ func (h *Handler) monitoringCollectorLoop() {
 func (h *Handler) collectAllHostMonitoring() {
 	ctx, cancel := context.WithTimeout(context.Background(), 55*time.Second)
 	defer cancel()
-	rows, err := h.db.QueryContext(ctx, `SELECT id::text,user_id::text FROM hosts WHERE auth_type <> 'agent' ORDER BY created_at DESC LIMIT 100`)
+	rows, err := h.db.QueryContext(ctx, `SELECT id::text,user_id::text FROM hosts ORDER BY created_at DESC LIMIT 100`)
 	if err != nil {
 		return
 	}
