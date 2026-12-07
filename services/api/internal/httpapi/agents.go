@@ -166,6 +166,7 @@ func (h *Handler) agentNext(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 401, "invalid device credential")
 		return
 	}
+	_, _ = h.db.ExecContext(r.Context(), `UPDATE agent_commands SET state='cancelled',completed_at=now(),error='cancelled before Agent accepted task',payload=CASE WHEN task_kind='job_exec' THEN '{}'::jsonb ELSE payload END WHERE host_id=$1 AND state='cancel_requested'`, hostID)
 	var item agentCommandResult
 	err = h.db.QueryRowContext(r.Context(), `WITH next AS (SELECT id FROM agent_commands WHERE host_id=$1 AND state='queued' ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE agent_commands c SET state='running',started_at=now() FROM next WHERE c.id=next.id RETURNING c.id::text,c.command,c.timeout_seconds,c.task_kind,c.payload`, hostID).Scan(&item.ID, &item.Command, &item.TimeoutSeconds, &item.TaskKind, &item.Payload)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -190,6 +191,20 @@ func (h *Handler) agentNext(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, item)
 }
 
+func (h *Handler) agentTaskStatus(w http.ResponseWriter, r *http.Request) {
+	hostID, err := h.authenticateAgent(r)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "invalid device credential")
+		return
+	}
+	var state string
+	if err := h.db.QueryRowContext(r.Context(), `SELECT state FROM agent_commands WHERE id=$1 AND host_id=$2`, r.PathValue("id"), hostID).Scan(&state); err != nil {
+		writeError(w, http.StatusNotFound, "task not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"cancelled": state == "cancel_requested" || state == "cancelled"})
+}
+
 func (h *Handler) agentResult(w http.ResponseWriter, r *http.Request) {
 	hostID, err := h.authenticateAgent(r)
 	if err != nil {
@@ -203,7 +218,8 @@ func (h *Handler) agentResult(w http.ResponseWriter, r *http.Request) {
 	}
 	var taskKind string
 	var storedPayload []byte
-	if err := h.db.QueryRowContext(r.Context(), `SELECT task_kind,payload FROM agent_commands WHERE id=$1 AND host_id=$2 AND state='running'`, in.ID, hostID).Scan(&taskKind, &storedPayload); err != nil {
+	var taskState string
+	if err := h.db.QueryRowContext(r.Context(), `SELECT task_kind,payload,state FROM agent_commands WHERE id=$1 AND host_id=$2 AND state IN ('running','cancel_requested')`, in.ID, hostID).Scan(&taskKind, &storedPayload, &taskState); err != nil {
 		writeError(w, 404, "command not found")
 		return
 	}
@@ -224,7 +240,7 @@ func (h *Handler) agentResult(w http.ResponseWriter, r *http.Request) {
 		in.Output, in.Error = redactAgentJobResult(in.Output, in.Error, job.Environment)
 		clear(job.Environment)
 	}
-	result, err := h.db.ExecContext(r.Context(), `UPDATE agent_commands SET state=CASE WHEN $3<>'' THEN 'failed' ELSE 'completed' END,output=$4,exit_code=$5,error=$3,completed_at=now(),payload=CASE WHEN task_kind='job_exec' THEN '{}'::jsonb ELSE payload END WHERE id=$1 AND host_id=$2 AND state='running'`, in.ID, hostID, in.Error, in.Output, in.ExitCode)
+	result, err := h.db.ExecContext(r.Context(), `UPDATE agent_commands SET state=CASE WHEN state='cancel_requested' THEN 'cancelled' WHEN $3<>'' THEN 'failed' ELSE 'completed' END,output=$4,exit_code=$5,error=CASE WHEN state='cancel_requested' THEN 'cancelled' ELSE $3 END,completed_at=now(),payload=CASE WHEN task_kind='job_exec' THEN '{}'::jsonb ELSE payload END WHERE id=$1 AND host_id=$2 AND state IN ('running','cancel_requested')`, in.ID, hostID, in.Error, in.Output, in.ExitCode)
 	if err != nil {
 		writeError(w, 500, "could not save command result")
 		return
@@ -368,6 +384,7 @@ func (h *Handler) runAgentTask(ctx context.Context, hostID, userID, kind string,
 	for {
 		select {
 		case <-ctx.Done():
+			_, _ = h.db.ExecContext(context.Background(), `UPDATE agent_commands SET state=CASE WHEN state='queued' THEN 'cancelled' ELSE 'cancel_requested' END,completed_at=CASE WHEN state='queued' THEN now() ELSE completed_at END,error=CASE WHEN state='queued' THEN 'cancelled before Agent accepted task' ELSE error END,payload=CASE WHEN state='queued' AND task_kind='job_exec' THEN '{}'::jsonb ELSE payload END WHERE id=$1 AND state IN ('queued','running')`, id)
 			return "", ctx.Err()
 		case <-deadline.C:
 			var state, output, taskErr string

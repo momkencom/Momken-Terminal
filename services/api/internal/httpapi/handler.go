@@ -56,6 +56,7 @@ func NewWithDB(db *sql.DB, encryptionKey []byte, userEmail string) http.Handler 
 	mux.HandleFunc("GET /healthz", h.health)
 	mux.HandleFunc("POST /agent/v1/enroll", h.enrollAgent)
 	mux.HandleFunc("GET /agent/v1/next", h.agentNext)
+	mux.HandleFunc("GET /agent/v1/tasks/{id}", h.agentTaskStatus)
 	mux.HandleFunc("POST /agent/v1/result", h.agentResult)
 	mux.HandleFunc("POST /agent/v1/terminal/{id}/opened", h.agentTerminalOpened)
 	mux.HandleFunc("GET /agent/v1/terminal/{id}/next", h.agentTerminalNext)

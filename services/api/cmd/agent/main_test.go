@@ -1,8 +1,13 @@
 package main
 
 import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestExecuteReturnsOutputAndExitCode(t *testing.T) {
@@ -61,5 +66,49 @@ func TestMergeEnvironmentReplacesExistingVariable(t *testing.T) {
 	got := strings.Join(mergeEnvironment([]string{"PATH=/bin", "TOKEN=old", "HOME=/tmp"}, map[string]string{"TOKEN":"new", "DB_URL":"sqlite:test"}), "\n")
 	if strings.Contains(got, "TOKEN=old") || !strings.Contains(got, "TOKEN=new") || !strings.Contains(got, "DB_URL=sqlite:test") {
 		t.Fatalf("environment merge did not replace injected variables: %q", got)
+	}
+}
+
+
+func TestExecuteWithEnvironmentStopsWhenContextIsCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan result, 1)
+	go func() {
+		done <- executeWithEnvironmentContext(ctx, command{ID: "cancel-job", TimeoutSeconds: 30}, "sleep 20", map[string]string{"TOKEN": "temporary-secret"})
+	}()
+	time.Sleep(100 * time.Millisecond)
+	cancel()
+	select {
+	case got := <-done:
+		if got.Error != "command cancelled" {
+			t.Fatalf("expected cancellation result, got %+v", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("command did not stop after cancellation")
+	}
+}
+
+func TestExecuteAgentJobPollsServerAndKillsCommand(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/agent/v1/tasks/job-cancel" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer test-device-token" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"cancelled":true}`)
+	}))
+	defer server.Close()
+	payload := []byte(`{"command":"sleep 20","environment":{"API_TOKEN":"temporary-secret"}}`)
+	started := time.Now()
+	got := executeAgentJob(config{ServerURL: server.URL, DeviceToken: "test-device-token"}, command{ID: "job-cancel", Kind: "job_exec", Payload: payload, TimeoutSeconds: 30})
+	if time.Since(started) > 3*time.Second {
+		t.Fatalf("Agent did not stop promptly after server cancellation: %s", time.Since(started))
+	}
+	if got.Error != "command cancelled" {
+		t.Fatalf("expected cancellation result, got %+v", got)
 	}
 }

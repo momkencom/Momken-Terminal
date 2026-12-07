@@ -17,6 +17,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/creack/pty"
@@ -207,6 +208,8 @@ func serve(cfg config) error {
 		var out result
 		if cmd.Kind == "terminal_open" {
 			out = startAgentTerminal(cfg, cmd)
+		} else if cmd.Kind == "job_exec" {
+			out = executeAgentJob(cfg, cmd)
 		} else {
 			out = executeTask(cfg, cmd)
 		}
@@ -228,6 +231,10 @@ func execute(c command) result {
 }
 
 func executeWithEnvironment(c command, commandText string, environment map[string]string) result {
+	return executeWithEnvironmentContext(context.Background(), c, commandText, environment)
+}
+
+func executeWithEnvironmentContext(parent context.Context, c command, commandText string, environment map[string]string) result {
 	out := result{ID: c.ID, ExitCode: -1}
 	if strings.TrimSpace(commandText) == "" || strings.ContainsRune(commandText, '\x00') || len(commandText) > 16*1024 {
 		out.Error = "invalid command"
@@ -236,9 +243,17 @@ func executeWithEnvironment(c command, commandText string, environment map[strin
 	seconds := c.TimeoutSeconds
 	if seconds < 1 { seconds = 15 }
 	if seconds > 60 { seconds = 60 }
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(seconds)*time.Second)
+	ctx, cancel := context.WithTimeout(parent, time.Duration(seconds)*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "/bin/sh", "-lc", commandText)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process == nil { return nil }
+		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		if errors.Is(err, syscall.ESRCH) { return nil }
+		return err
+	}
+	cmd.WaitDelay = time.Second
 	if len(environment) > 0 {
 		cmd.Env = mergeEnvironment(os.Environ(), environment)
 	}
@@ -248,7 +263,11 @@ func executeWithEnvironment(c command, commandText string, environment map[strin
 	err := cmd.Run()
 	out.Output = buf.String()
 	if ctx.Err() != nil {
-		out.Error = "command timed out"
+		if errors.Is(ctx.Err(), context.Canceled) {
+			out.Error = "command cancelled"
+		} else {
+			out.Error = "command timed out"
+		}
 		return out
 	}
 	if err == nil {
@@ -309,7 +328,43 @@ func agentFilesystemRoot(euid int, home string) string {
 	return home
 }
 
+func executeAgentJob(cfg config, c command) result {
+	ctx, cancel := context.WithCancel(context.Background())
+	stop := make(chan struct{})
+	go func() {
+		ticker := time.NewTicker(500 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				endpoint := strings.TrimRight(cfg.ServerURL, "/") + "/agent/v1/tasks/" + url.PathEscape(c.ID)
+				resp, err := request(http.MethodGet, endpoint, cfg.DeviceToken, nil)
+				if err != nil { continue }
+				var status struct { Cancelled bool `json:"cancelled"` }
+				if resp.StatusCode == http.StatusOK {
+					_ = json.NewDecoder(resp.Body).Decode(&status)
+				}
+				resp.Body.Close()
+				if status.Cancelled {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	out := executeTaskContext(ctx, cfg, c)
+	close(stop)
+	cancel()
+	return out
+}
+
 func executeTask(cfg config, c command) result {
+	return executeTaskContext(context.Background(), cfg, c)
+}
+
+func executeTaskContext(ctx context.Context, cfg config, c command) result {
 	if c.Kind == "" || c.Kind == "exec" {
 		return execute(c)
 	}
@@ -322,7 +377,7 @@ func executeTask(cfg config, c command) result {
 			return result{ID:c.ID, ExitCode:-1, Error:"invalid Agent job payload"}
 		}
 		defer clear(payload.Environment)
-		out := executeWithEnvironment(c, payload.Command, payload.Environment)
+		out := executeWithEnvironmentContext(ctx, c, payload.Command, payload.Environment)
 		if out.ExitCode != 0 && out.Error == "" { out.Error = fmt.Sprintf("command exited with status %d", out.ExitCode) }
 		return out
 	}
