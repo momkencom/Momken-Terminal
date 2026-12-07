@@ -96,6 +96,10 @@ func NewWithDB(db *sql.DB, encryptionKey []byte, userEmail string) http.Handler 
 		mux.HandleFunc("GET /api/v1/mcp/approvals", h.listMCPApprovals)
 		mux.HandleFunc("POST /api/v1/mcp/approvals/{id}", h.decideMCPApproval)
 		mux.Handle("/mcp", h.mcpEndpoint())
+		mux.HandleFunc("GET /api/v1/secrets", h.listSecrets)
+		mux.HandleFunc("POST /api/v1/secrets", h.createSecret)
+		mux.HandleFunc("PUT /api/v1/secrets/{id}", h.rotateSecret)
+		mux.HandleFunc("DELETE /api/v1/secrets/{id}", h.deleteSecret)
 		mux.HandleFunc("GET /api/v1/keys", h.listSSHKeys)
 		mux.HandleFunc("POST /api/v1/keys", h.createSSHKey)
 		mux.HandleFunc("DELETE /api/v1/keys/{id}", h.deleteSSHKey)
@@ -158,7 +162,7 @@ func (h *Handler) health(w http.ResponseWriter, _ *http.Request) {
 func (h *Handler) info(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"name": "Momken Terminal API", "version": "0.1.0",
-		"modules": []string{"devices", "terminal", "files", "mcp", "oauth"},
+		"modules": []string{"devices", "terminal", "files", "secrets", "environment", "mcp", "oauth"},
 	})
 }
 

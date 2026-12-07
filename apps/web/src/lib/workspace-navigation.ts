@@ -24,7 +24,7 @@ export function filterWorkspaceItems<T extends string>(
   );
 }
 
-export const primaryWorkspaceSections = ["connect", "hosts", "agents", "device", "docker", "databases", "processes", "settings"] as const;
+export const primaryWorkspaceSections = ["connect", "hosts", "agents", "device", "docker", "databases", "processes", "secrets", "environment", "settings"] as const;
 
 export type WorkspaceSection = (typeof primaryWorkspaceSections)[number];
 

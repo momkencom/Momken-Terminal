@@ -14,6 +14,8 @@ import {
   Server,
   ShieldCheck,
   Sun,
+  KeyRound,
+  Variable,
 } from "lucide-react";
 import { useTheme } from "next-themes";
 import { toast } from "sonner";
@@ -23,6 +25,7 @@ import { EmailDeliverySettings } from "@/components/email-delivery-settings";
 import { AgentManager } from "@/components/agent-manager";
 import { DeviceOverview } from "@/components/device-overview";
 import { DeviceOperations } from "@/components/device-operations";
+import { SecretsManager } from "@/components/secrets-manager";
 import { isApiReachable } from "@/lib/api-health";
 import { getProfileDisplayName, getProfileInitials } from "@/lib/profile";
 import { shouldShowSunIcon, useHydrated } from "@/lib/theme-hydration";
@@ -139,7 +142,7 @@ type SSHConfigEntry = {
   proxy_jump?: string[];
 };
 type Locale = "ar" | "en";
-type Section = "hosts" | "agents" | "device" | "docker" | "databases" | "processes" | "connect" | "settings";
+type Section = "hosts" | "agents" | "device" | "docker" | "databases" | "processes" | "connect" | "secrets" | "environment" | "settings";
 
 const copy = {
   en: {
@@ -153,6 +156,8 @@ const copy = {
     recordings: "Recordings",
     keys: "SSH keys",
     agents: "MCP access",
+    secrets: "Secrets Vault",
+    environment: "Environment Variables",
     agentConnect: "Connect Agent",
     device: "Device overview",
     docker: "Docker",
@@ -258,6 +263,8 @@ const copy = {
     recordings: "التسجيلات",
     keys: "مفاتيح SSH",
     agents: "وصول MCP",
+    secrets: "خزنة الأسرار",
+    environment: "متغيرات البيئة",
     agentConnect: "ربط Agent",
     device: "نظرة عامة على الجهاز",
     docker: "حاويات Docker",
@@ -362,6 +369,13 @@ const navGroups: {
       { id: "connect", icon: Cloud },
       { id: "hosts", icon: Server },
       { id: "agents", icon: Command },
+    ],
+  },
+  {
+    label: "SECURITY",
+    items: [
+      { id: "secrets", icon: KeyRound },
+      { id: "environment", icon: Variable },
     ],
   },
   {
@@ -492,6 +506,8 @@ export default function Home() {
       [
         { id: "hosts", label: t.hosts },
         { id: "agents", label: t.agents },
+        { id: "secrets", label: t.secrets },
+        { id: "environment", label: t.environment },
         { id: "connect", label: t.agentConnect },
         { id: "device", label: t.device },
         { id: "docker", label: t.docker },
@@ -701,6 +717,7 @@ export default function Home() {
                           OPERATIONS: "العمليات",
                           AUTOMATION: "الأتمتة",
                           ACCOUNT: "الحساب",
+                          SECURITY: "الأمان والأسرار",
                         } as Record<string, string>
                       )[group.label]
                     : group.label}
@@ -977,6 +994,8 @@ export default function Home() {
             />
             ) : section === "agents" ? (
               <MCPTokenManager locale={locale} />
+            ) : section === "secrets" || section === "environment" ? (
+              <SecretsManager locale={locale} view={section} />
             ) : section === "settings" ? (
               <div className="space-y-6">
                 <EmailDeliverySettings locale={locale} />
