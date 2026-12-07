@@ -44,6 +44,7 @@ import { MonitoringHistoryCharts } from "@/components/monitoring-history-charts"
 import { filterMonitoringRows } from "@/lib/monitoring-filters";
 import { getMonitoringHosts, resolveMonitorHostID } from "@/lib/monitoring-selection";
 import { getHostStatus } from "@/lib/host-status";
+import { buildJobSecretRefs, getJobEligibleSecrets, type JobSecret } from "@/lib/job-secret-bindings";
 
 type Host = {
   id: string;
@@ -103,6 +104,12 @@ export function InfrastructureDashboard({
   const [lastUpdated, setLastUpdated] = useState("");
   const [jobs, setJobs] = useState<BackgroundJob[]>([]);
   const [jobCommand, setJobCommand] = useState("");
+  const [jobEnvironment, setJobEnvironment] = useState("development");
+  const [vaultSecrets, setVaultSecrets] = useState<JobSecret[]>([]);
+  const [selectedJobSecrets, setSelectedJobSecrets] = useState<Record<string, string>>({});
+  const [vaultSecretsError, setVaultSecretsError] = useState("");
+  const eligibleJobSecrets = getJobEligibleSecrets(vaultSecrets, activeMonitorHostID, jobEnvironment);
+  useEffect(() => { setSelectedJobSecrets({}); }, [activeMonitorHostID, jobEnvironment]);
   const [jobBusy, setJobBusy] = useState(false);
   const [jobsError, setJobsError] = useState("");
   const [history, setHistory] = useState<MonitoringHistoryPoint[]>([]);
@@ -115,6 +122,16 @@ export function InfrastructureDashboard({
   const [processQuery, setProcessQuery] = useState("");
   const [containerQuery, setContainerQuery] = useState("");
   const [serviceQuery, setServiceQuery] = useState("");
+  useEffect(() => {
+    let cancelled = false;
+    void fetch("/api/v1/secrets", { cache: "no-store" }).then((response) => {
+      if (!response.ok) throw new Error("Secrets Vault unavailable");
+      return response.json() as Promise<JobSecret[]>;
+    }).then((data) => { if (!cancelled) { setVaultSecrets(Array.isArray(data) ? data : []); setVaultSecretsError(""); } })
+      .catch(() => { if (!cancelled) setVaultSecretsError(ar ? "تعذر تحميل بيانات الخزنة" : "Could not load Vault metadata"); });
+    return () => { cancelled = true; };
+  }, [ar]);
+
   useEffect(() => {
     let cancelled = false;
     const refreshJobs = async () => {
@@ -177,10 +194,12 @@ export function InfrastructureDashboard({
     if (!activeMonitorHostID || !jobCommand.trim() || jobBusy) return;
     setJobBusy(true); setJobsError("");
     try {
-      const response = await fetch("/api/v1/jobs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ host_id: activeMonitorHostID, command: jobCommand, timeout_seconds: 60 }) });
+      const secretRefs = buildJobSecretRefs(selectedJobSecrets, eligibleJobSecrets);
+      const response = await fetch("/api/v1/jobs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ host_id: activeMonitorHostID, command: jobCommand, timeout_seconds: 60, environment: jobEnvironment, secret_refs: secretRefs }) });
       const data = await response.json().catch(() => ({})) as { error?: string };
       if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
       setJobCommand("");
+      setSelectedJobSecrets({});
       const list = await fetch("/api/v1/jobs", { cache: "no-store" });
       if (list.ok) setJobs(await list.json() as BackgroundJob[]);
     } catch (error) { setJobsError(error instanceof Error ? error.message : "Could not start job"); }
@@ -478,7 +497,11 @@ export function InfrastructureDashboard({
       <Card className="gap-4 py-4 shadow-none">
         <CardHeader className="px-4 sm:px-5"><div className="flex items-center gap-2"><TerminalSquare className="size-4 text-primary" /><CardTitle>{ar ? "المهام الخلفية وسجل التنفيذ" : "Background jobs & execution logs"}</CardTitle></div><CardDescription>{ar ? "بدء الأوامر ومتابعة حالتها ومخرجاتها وإيقافها" : "Start commands, track status and output, or stop running jobs"}</CardDescription></CardHeader>
         <CardContent className="space-y-4 px-4 sm:px-5">
-          <div className="space-y-2"><label htmlFor="background-job-command" className="text-sm font-medium">{ar ? "الأمر المراد تشغيله على الخادم المحدد أعلاه" : "Command to run on the selected server above"}</label><textarea id="background-job-command" value={jobCommand} onChange={(event) => setJobCommand(event.target.value)} rows={3} maxLength={16384} placeholder={ar ? "مثال: uptime && free -h" : "Example: uptime && free -h"} className="w-full resize-y rounded-lg border bg-background px-3 py-2 font-mono text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"/><div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs text-muted-foreground">{ar ? "مهلة التنفيذ القصوى 60 ثانية، وبحد أقصى 10 مهام نشطة" : "Maximum runtime 60 seconds; up to 10 active jobs"}</p><Button size="sm" onClick={() => void startBackgroundJob()} disabled={!activeMonitorHostID || !jobCommand.trim() || jobBusy}>{jobBusy ? (ar ? "جارٍ البدء…" : "Starting…") : (ar ? "بدء المهمة" : "Start job")}</Button></div></div>
+          <div className="space-y-3">
+            <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_180px]"><div className="space-y-2"><label htmlFor="background-job-command" className="text-sm font-medium">{ar ? "الأمر المراد تشغيله على الخادم المحدد أعلاه" : "Command to run on the selected server above"}</label><textarea id="background-job-command" value={jobCommand} onChange={(event) => setJobCommand(event.target.value)} rows={3} maxLength={16384} placeholder={ar ? "مثال: uptime && free -h" : "Example: uptime && free -h"} className="w-full resize-y rounded-lg border bg-background px-3 py-2 font-mono text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"/></div><div className="space-y-2"><label htmlFor="background-job-environment" className="text-sm font-medium">{ar ? "بيئة التنفيذ" : "Execution environment"}</label><select id="background-job-environment" value={jobEnvironment} onChange={(event) => { setJobEnvironment(event.target.value); setSelectedJobSecrets({}); }} className="h-10 w-full rounded-lg border bg-background px-3 text-sm"><option value="development">Development</option><option value="staging">Staging</option><option value="production">Production</option></select></div></div>
+            <div className="rounded-xl border p-3"><div className="mb-2 flex items-center justify-between gap-2"><div className="flex items-center gap-2 text-sm font-medium"><KeyRound className="size-4"/>{ar ? "الأسرار المحقونة للمهمة" : "Secrets injected into this job"}</div><Badge variant="outline">{Object.keys(selectedJobSecrets).length}</Badge></div><p className="mb-3 text-xs text-muted-foreground">{ar ? "اختر الأسرار المسموح بها لهذا الجهاز والبيئة. القيم لا تُعرض أو تُرسل للمتصفح." : "Choose secrets permitted for this device and environment. Values are never sent to the browser."}</p>{vaultSecretsError ? <p role="alert" className="text-xs text-destructive">{vaultSecretsError}</p> : eligibleJobSecrets.length === 0 ? <p className="text-xs text-muted-foreground">{ar ? "لا توجد أسرار متاحة لهذا الجهاز والبيئة" : "No secrets available for this device and environment"}</p> : <div className="space-y-2">{eligibleJobSecrets.map((secret) => { const selected = Object.prototype.hasOwnProperty.call(selectedJobSecrets, secret.id); return <div key={secret.id} className="grid gap-2 rounded-lg bg-muted/30 p-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] sm:items-center"><label className="flex min-w-0 items-center gap-2 text-sm"><input type="checkbox" checked={selected} onChange={(event) => setSelectedJobSecrets((current) => { const next = { ...current }; if (event.target.checked) next[secret.id] = secret.name.toUpperCase().replace(/[^A-Z0-9_]/g, "_").replace(/^[^A-Z_]+/, "_"); else delete next[secret.id]; return next; })}/><span className="min-w-0 truncate font-mono">{secret.name}</span><Badge variant="outline">{secret.scope}</Badge></label>{selected && <input aria-label={`${secret.name} environment variable`} value={selectedJobSecrets[secret.id]} onChange={(event) => setSelectedJobSecrets((current) => ({ ...current, [secret.id]: event.target.value }))} placeholder="ENVIRONMENT_VARIABLE" className="h-9 min-w-0 rounded-md border bg-background px-2 font-mono text-xs"/>}</div>; })}</div>}</div>
+            <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs text-muted-foreground">{ar ? "مهلة التنفيذ القصوى 60 ثانية، وبحد أقصى 10 مهام نشطة" : "Maximum runtime 60 seconds; up to 10 active jobs"}</p><Button size="sm" onClick={() => void startBackgroundJob()} disabled={!activeMonitorHostID || !jobCommand.trim() || jobBusy || (Object.keys(selectedJobSecrets).length > 0 && !eligibleJobSecrets.length)}>{jobBusy ? (ar ? "جارٍ البدء…" : "Starting…") : (ar ? "بدء المهمة" : "Start job")}</Button></div>
+          </div>
           {jobsError && <p role="alert" className="text-sm text-destructive">{jobsError}</p>}
           <div className="space-y-3">{jobs.length === 0 ? <div className="rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">{ar ? "لا توجد مهام حديثة" : "No recent background jobs"}</div> : jobs.map((job) => <div key={job.id} className="min-w-0 rounded-xl border p-3"><div className="flex flex-wrap items-center justify-between gap-2"><div className="flex min-w-0 items-center gap-2"><Badge variant={job.status === "finished" ? "secondary" : job.status === "failed" ? "destructive" : "outline"}>{job.status}</Badge><span className="truncate font-mono text-xs text-muted-foreground">{job.id.slice(0, 12)}</span></div><div className="flex items-center gap-2">{job.status === "running" && <Button size="xs" variant="outline" onClick={() => void stopBackgroundJob(job.id)}>{ar ? "إيقاف" : "Stop"}</Button>}<span className="text-xs text-muted-foreground">{new Date(job.started_at).toLocaleTimeString()}</span></div></div><p className="mt-2 break-all font-mono text-xs">$ {job.command}</p>{job.output && <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded-lg bg-muted/60 p-3 font-mono text-xs leading-5">{job.output}</pre>}{job.error && <p className="mt-2 break-words text-xs text-destructive">{job.error}</p>}{job.status === "finished" && <p className="mt-2 text-xs text-muted-foreground">{ar ? "رمز الخروج" : "Exit code"}: {job.exit_code}</p>}</div>)}</div>
         </CardContent>
