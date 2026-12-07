@@ -13,4 +13,4 @@ for unit in momken-terminal-api.service momken-terminal-web.service; do
 done
 systemctl --user daemon-reload
 systemctl --user enable --now momken-terminal-api.service momken-terminal-web.service
-echo "Development: http://127.0.0.1:3000 (SSH tunnel only)"
+echo "Development: http://127.0.0.1:3200 (SSH tunnel only)"

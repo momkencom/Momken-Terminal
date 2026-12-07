@@ -8,11 +8,11 @@
 | API | go run, systemd user service | Go API container |
 | PostgreSQL | Dedicated development volume | Dedicated production volume |
 | Database endpoint | 127.0.0.1:5434 | Compose-only db:5432 |
-| Web endpoint | 127.0.0.1:3000 | 127.0.0.1:3001 behind Caddy |
-| Public domain | None | https://terminal.momken.com |
+| Web endpoint | 127.0.0.1:3200 | 127.0.0.1:3001 behind Caddy |
+| Public domain | https://dev.terminal.momken.com | https://terminal.momken.com |
 | Secrets | .env (ignored by Git) | .env.production (ignored by Git) |
 
-Production Caddy remains a containerized TLS reverse proxy and sends terminal.momken.com to the production web container on loopback port 3001. Development binds only to loopback and is never routed by Caddy.
+Production Caddy remains a containerized TLS reverse proxy and sends terminal.momken.com to the production web container on loopback port 3001. Development binds only to loopback port 3200 and is routed by the host Nginx virtual host for dev.terminal.momken.com. Production remains isolated on port 3001.
 
 ## First-time setup
 
@@ -26,9 +26,9 @@ Production Caddy remains a containerized TLS reverse proxy and sends terminal.mo
 
 On the client device, create a local forward to the development web port:
 
-ssh -N -L 3000:127.0.0.1:3000 barakanid@<development-server>
+ssh -N -L 3200:127.0.0.1:3200 barakanid@<development-server>
 
-Then open http://127.0.0.1:3000 on that same client device. Next.js server-side rewrites reach API port 8081 on the server; do not expose API or PostgreSQL ports publicly. For database work only, add -L 5434:127.0.0.1:5434.
+Then open http://127.0.0.1:3200 on that same client device. Next.js server-side rewrites reach API port 8081 on the server; do not expose API or PostgreSQL ports publicly. For database work only, add -L 5434:127.0.0.1:5434.
 
 ## Schema synchronization and deployment
 
