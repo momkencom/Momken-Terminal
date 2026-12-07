@@ -48,7 +48,42 @@ func (b *cappedBuffer) result() (string, bool) {
 }
 
 // RunCommand executes one non-interactive command on a pinned SSH host. It does not invoke a local shell.
+func validateCommandEnvironment(environment map[string]string) error {
+	if len(environment) > 64 {
+		return errors.New("at most 64 environment variables are allowed")
+	}
+	total := 0
+	for name, value := range environment {
+		if name == "" || len(name) > 128 {
+			return errors.New("invalid environment variable name")
+		}
+		for i, r := range name {
+			valid := r == '_' || r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || i > 0 && r >= '0' && r <= '9'
+			if !valid {
+				return errors.New("invalid environment variable name")
+			}
+		}
+		if strings.ContainsRune(value, '\x00') || len(value) > 64<<10 {
+			return errors.New("environment variable value is invalid or exceeds 64 KiB")
+		}
+		total += len(name) + len(value)
+		if total > 256<<10 {
+			return errors.New("environment variables exceed 256 KiB")
+		}
+	}
+	return nil
+}
+
 func (m *Manager) RunCommand(ctx context.Context, host HostConfig, command string, timeout time.Duration) (string, int, bool, error) {
+	return m.RunCommandWithEnv(ctx, host, command, timeout, nil)
+}
+
+// RunCommandWithEnv sends environment values using SSH env requests, never by
+// interpolating them into the remote command string or command-line arguments.
+func (m *Manager) RunCommandWithEnv(ctx context.Context, host HostConfig, command string, timeout time.Duration, environment map[string]string) (string, int, bool, error) {
+	if err := validateCommandEnvironment(environment); err != nil {
+		return "", -1, false, err
+	}
 	command = strings.TrimSpace(command)
 	if command == "" || len(command) > MaxCommandLength || strings.ContainsRune(command, '\x00') {
 		return "", -1, false, errors.New("command is empty, contains a NUL byte, or exceeds the 16 KiB limit")
@@ -71,6 +106,11 @@ func (m *Manager) RunCommand(ctx context.Context, host HostConfig, command strin
 		return "", -1, false, fmt.Errorf("could not create remote command session: %w", err)
 	}
 	defer session.Close()
+	for name, value := range environment {
+		if err := session.Setenv(name, value); err != nil {
+			return "", -1, false, fmt.Errorf("remote SSH server rejected environment variable %q; configure AcceptEnv explicitly: %w", name, err)
+		}
+	}
 	output := &cappedBuffer{limit: MaxCommandOutput}
 	session.Stdout = output
 	session.Stderr = output

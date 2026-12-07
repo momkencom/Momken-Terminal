@@ -16,9 +16,11 @@ import (
 )
 
 type webJobInput struct {
-	HostID         string `json:"host_id"`
-	Command        string `json:"command"`
-	TimeoutSeconds int    `json:"timeout_seconds"`
+	HostID         string            `json:"host_id"`
+	Command        string            `json:"command"`
+	TimeoutSeconds int               `json:"timeout_seconds"`
+	Environment    string            `json:"environment,omitempty"`
+	SecretRefs     map[string]string `json:"secret_refs,omitempty"`
 }
 
 func validateWebJobInput(hostID, command string, timeoutSeconds int) error {
@@ -49,7 +51,7 @@ func (h *Handler) listWebJobs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) startWebJob(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, (16<<10)+2048)
+	r.Body = http.MaxBytesReader(w, r.Body, (16<<10)+(64<<10)+4096)
 	var input webJobInput
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
@@ -59,6 +61,15 @@ func (h *Handler) startWebJob(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		writeError(w, http.StatusBadRequest, "request must contain one JSON object")
+		return
+	}
+	input.Environment = normalizeJobEnvironment(input.Environment)
+	if input.Environment != "" && !supportedSecretEnvironments[input.Environment] {
+		writeError(w, http.StatusBadRequest, "unsupported job environment")
+		return
+	}
+	if err := validateJobSecretBindings(input.SecretRefs); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if err := validateWebJobInput(input.HostID, input.Command, input.TimeoutSeconds); err != nil {
@@ -80,7 +91,12 @@ func (h *Handler) startWebJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if host.AuthType == "agent" {
-		writeError(w, http.StatusNotImplemented, "background command jobs currently require a direct SSH device")
+		writeError(w, http.StatusNotImplemented, "background command jobs currently require a direct SSH device; Agent secret injection is not enabled yet")
+		return
+	}
+	secretEnvironment, secretIDs, err := h.resolveJobSecretBindings(r.Context(), userID, input.HostID, input.Environment, input.SecretRefs)
+	if err != nil {
+		writeError(w, http.StatusForbidden, err.Error())
 		return
 	}
 	timeout := 60 * time.Second
@@ -117,15 +133,17 @@ func (h *Handler) startWebJob(w http.ResponseWriter, r *http.Request) {
 	h.mcpJobs[id] = job
 	h.mcpJobMu.Unlock()
 	sum := sha256.Sum256([]byte(input.Command))
-	_, _ = h.db.ExecContext(r.Context(), `INSERT INTO audit_events(user_id,action,resource_type,resource_id,metadata) VALUES($1,'job.started','host',$2,jsonb_build_object('job_id',$3,'command_sha256',$4,'timeout_seconds',$5))`, userID, input.HostID, id, hex.EncodeToString(sum[:]), int(timeout.Seconds()))
+	secretIDsJSON, _ := json.Marshal(secretIDs)
+	_, _ = h.db.ExecContext(r.Context(), `INSERT INTO audit_events(user_id,action,resource_type,resource_id,metadata) VALUES($1,'job.started','host',$2,jsonb_build_object('job_id',$3,'command_sha256',$4,'timeout_seconds',$5,'environment',$6,'secret_ids',$7::jsonb))`, userID, input.HostID, id, hex.EncodeToString(sum[:]), int(timeout.Seconds()), input.Environment, string(secretIDsJSON))
 	go func() {
-		output, code, _, runErr := h.sessions.RunCommand(jobCtx, host, input.Command, timeout)
+		defer clear(secretEnvironment)
+		output, code, _, runErr := h.sessions.RunCommandWithEnv(jobCtx, host, input.Command, timeout, secretEnvironment)
 		finished := time.Now()
 		h.mcpJobMu.Lock()
 		defer h.mcpJobMu.Unlock()
-		job.Output, job.ExitCode, job.FinishedAt = boundJobText(output, maxJobOutputBytes), code, &finished
+		job.Output, job.ExitCode, job.FinishedAt = boundJobText(redactSecretValues(output, secretEnvironment), maxJobOutputBytes), code, &finished
 		if runErr != nil {
-			job.Error = runErr.Error()
+			job.Error = redactSecretValues(runErr.Error(), secretEnvironment)
 			if errors.Is(runErr, context.Canceled) {
 				job.Status = "stopped"
 			} else {
