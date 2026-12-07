@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"sort"
 	"strings"
 	"time"
 
@@ -379,11 +380,13 @@ type mcpJob struct {
 	cancel     context.CancelFunc
 }
 type mcpJobInput struct {
-	JobID          string `json:"job_id,omitempty"`
-	HostID         string `json:"host_id,omitempty"`
-	Command        string `json:"command,omitempty"`
-	TimeoutSeconds int    `json:"timeout_seconds,omitempty"`
-	ApprovalID     string `json:"approval_id,omitempty"`
+	JobID          string            `json:"job_id,omitempty"`
+	HostID         string            `json:"host_id,omitempty"`
+	Command        string            `json:"command,omitempty"`
+	TimeoutSeconds int               `json:"timeout_seconds,omitempty"`
+	Environment    string            `json:"environment,omitempty"`
+	SecretRefs     map[string]string `json:"secret_refs,omitempty"`
+	ApprovalID     string            `json:"approval_id,omitempty"`
 }
 
 func bearerToken(header string) (string, bool) {
@@ -2344,6 +2347,13 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		if in.TimeoutSeconds < 0 || in.TimeoutSeconds > 60 {
 			return nil, nil, errors.New("timeout_seconds must be between 1 and 60")
 		}
+		in.Environment = normalizeJobEnvironment(in.Environment)
+		if !supportedSecretEnvironments[in.Environment] {
+			return nil, nil, errors.New("unsupported job environment")
+		}
+		if err := validateJobSecretBindings(in.SecretRefs); err != nil {
+			return nil, nil, err
+		}
 		host, err := load(ctx, in.HostID)
 		if err != nil {
 			return nil, nil, err
@@ -2355,10 +2365,12 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		hash := mcpApprovalPayloadHash("run_command", in.HostID, struct {
 			Command        string
 			TimeoutSeconds int
-		}{in.Command, in.TimeoutSeconds})
+			Environment    string
+			SecretRefs     map[string]string
+		}{in.Command, in.TimeoutSeconds, in.Environment, in.SecretRefs})
 		if auth.requireApproval {
 			if in.ApprovalID == "" {
-				id, e := h.createMCPApproval(ctx, auth, in.HostID, "run_command", hash, map[string]any{"command": in.Command, "timeout_seconds": in.TimeoutSeconds, "job": true})
+				id, e := h.createMCPApproval(ctx, auth, in.HostID, "run_command", hash, map[string]any{"command": in.Command, "timeout_seconds": in.TimeoutSeconds, "environment": in.Environment, "secret_ids": secretReferenceIDs(in.SecretRefs), "job": true})
 				if e != nil {
 					return nil, nil, e
 				}
@@ -2373,6 +2385,10 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 			return nil, nil, err
 		}
 		id := hex.EncodeToString(raw)
+		secretEnvironment, secretIDs, err := h.resolveJobSecretBindings(ctx, auth.userID, in.HostID, in.Environment, in.SecretRefs)
+		if err != nil {
+			return nil, nil, err
+		}
 		jobCtx, cancel := context.WithTimeout(context.Background(), timeout)
 		job := &mcpJob{ID: id, TokenID: auth.tokenID, OwnerID: auth.userID, HostID: in.HostID, Command: in.Command, Status: "running", StartedAt: time.Now(), cancel: cancel}
 		h.mcpJobMu.Lock()
@@ -2385,34 +2401,41 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		if active >= 10 {
 			h.mcpJobMu.Unlock()
 			cancel()
+			clear(secretEnvironment)
 			return nil, nil, errors.New("at most ten active jobs per MCP identity")
 		}
 		if err := h.persistRemoteJob(ctx, job); err != nil {
 			h.mcpJobMu.Unlock()
 			cancel()
+			clear(secretEnvironment)
 			return nil, nil, fmt.Errorf("could not persist job: %w", err)
 		}
 		h.mcpJobs[id] = job
 		h.mcpJobMu.Unlock()
 		go func() {
+			defer clear(secretEnvironment)
 			var out string
 			var code int
 			var runErr error
-			if usesAgentChannel(host, CapabilityCommandExecution) {
-				out, code, runErr = h.runAgentCommand(jobCtx, host.ID, auth.userID, in.Command, timeout)
+			channel, channelErr := deviceChannelForHost(host, CapabilityCommandExecution)
+			if channelErr != nil {
+				runErr = channelErr
+			} else if channel == "agent" {
+				var payload json.RawMessage
+				payload, runErr = encryptAgentJobPayload(h.encryptionKey, in.Command, secretEnvironment)
+				if runErr == nil {
+					out, runErr = h.runAgentTask(jobCtx, host.ID, auth.userID, "job_exec", payload, timeout)
+				}
 			} else {
-				out, code, _, runErr = h.sessions.RunCommand(jobCtx, host, in.Command, timeout)
-			}
-			if shouldFallbackToSSH(runErr) && host.ConnectionType == "hybrid" {
-				out, code, _, runErr = h.sessions.RunCommand(jobCtx, host, in.Command, timeout)
+				out, code, _, runErr = h.sessions.RunCommandWithEnv(jobCtx, host, in.Command, timeout, secretEnvironment)
 			}
 			finished := time.Now()
 			h.mcpJobMu.Lock()
 			defer h.mcpJobMu.Unlock()
-			job.Output = boundJobText(out, maxJobOutputBytes)
+			job.Output = boundJobText(redactSecretValues(out, secretEnvironment), maxJobOutputBytes)
 			job.ExitCode = code
 			if runErr != nil {
-				job.Error = runErr.Error()
+				job.Error = redactSecretValues(runErr.Error(), secretEnvironment)
 				if errors.Is(runErr, context.Canceled) {
 					job.Status = "stopped"
 				} else {
@@ -2425,7 +2448,7 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 			cancel()
 			_ = h.persistRemoteJob(context.Background(), job)
 		}()
-		audit(ctx, "job_start", in.HostID, map[string]any{"job_id": id, "timeout_seconds": int(timeout.Seconds())})
+		audit(ctx, "job_start", in.HostID, map[string]any{"job_id": id, "timeout_seconds": int(timeout.Seconds()), "environment": in.Environment, "secret_ids": secretIDs})
 		return nil, map[string]any{"job_id": id, "status": "running"}, nil
 	})
 	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "job_status", Title: "Get remote job status", Description: "Read the status, exit code and bounded output of a job started by this MCP identity.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpJobInput) (*mcp.CallToolResult, *mcpJob, error) {
@@ -3588,3 +3611,13 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 	return server
 }
 func boolPtr(value bool) *bool { return &value }
+
+func secretReferenceIDs(references map[string]string) []string {
+	ids := make([]string, 0, len(references))
+	for _, reference := range references {
+		match := vaultSecretReferencePattern.FindStringSubmatch(reference)
+		if len(match) == 2 { ids = append(ids, match[1]) }
+	}
+	sort.Strings(ids)
+	return ids
+}
