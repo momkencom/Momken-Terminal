@@ -20,6 +20,10 @@ grep -Fq 'Service: momken-terminal-agent.service' <<<"$prod"
 explicit="$(run_plan --server https://custom.example.com --instance development)"
 grep -Fq 'Instance: Development' <<<"$explicit"
 
+loopback="$(run_plan --server http://127.0.0.1:3000)"
+grep -Fq 'Instance: Development' <<<"$loopback"
+grep -Fq 'Server: http://127.0.0.1:3000' <<<"$loopback"
+
 if run_plan --server https://dev.terminal.momken.com --instance production >/dev/null 2>&1; then
   echo "development host accepted production instance" >&2; exit 1
 fi

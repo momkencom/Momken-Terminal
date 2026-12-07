@@ -29,7 +29,7 @@ done
 [[ -n "$TOKEN" ]] || { echo "Missing --token" >&2; usage >&2; exit 2; }
 [[ "$TOKEN" =~ ^mtenroll_[A-Za-z0-9_-]+$ ]] || { echo "Invalid enrollment token format" >&2; exit 2; }
 
-if [[ ! "$SERVER_URL" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[^[:space:]]*)?$ && ! "$SERVER_URL" =~ ^http://(127\\.0\\.0\\.1|localhost)(:[0-9]+)?(/[^[:space:]]*)?$ ]]; then
+if [[ ! "$SERVER_URL" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[^[:space:]]*)?$ && ! "$SERVER_URL" =~ ^http://(127\.0\.0\.1|localhost)(:[0-9]+)?(/[^[:space:]]*)?$ ]]; then
   echo "Server URL must use HTTPS (HTTP is allowed only for localhost development)" >&2
   exit 2
 fi
