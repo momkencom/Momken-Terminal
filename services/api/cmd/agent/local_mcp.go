@@ -124,7 +124,7 @@ func executeLocalMCPTask(parent context.Context, c command, p localMCPTaskPayloa
 	stderr := &localMCPStderr{}
 	proc.Stderr=stderr
 	if err=proc.Start(); err != nil { out.Error="could not start configured local MCP executable"; return out }
-	defer func(){ if proc.Process!=nil { _=proc.Process.Kill() }; _=proc.Wait() }()
+	defer func(){ if proc.Process!=nil { _=syscall.Kill(-proc.Process.Pid,syscall.SIGKILL) }; _=proc.Wait() }()
 	writer := bufio.NewWriter(stdin)
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte,4096),localMCPMaxFrameBytes)
