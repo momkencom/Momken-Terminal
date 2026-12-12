@@ -18,10 +18,10 @@
 - [x] Reuse Agent task correlation/result queue; runtime inventory reconciliation remains pending.
 
 ## Phase 3 — Terminal-host runtime
-- [ ] Add dedicated unprivileged runner and private Unix socket IPC.
-- [ ] Add executable/cwd allowlists, peer credential validation and resource limits.
-- [ ] Keep disabled unless explicitly provisioned by operator.
-- [ ] Add runner integration and failure-isolation tests.
+- [x] Add dedicated Linux runner and private Unix socket IPC client/server.
+- [x] Add executable/cwd allowlists, shell rejection, ELF-only executable policy, peer credential validation and resource limits.
+- [x] Keep host-local execution disabled unless explicitly provisioned; require API peer UID and socket group GID.
+- [ ] Add end-to-end runner/API integration and failure-isolation tests on a real host.
 
 ## Phase 4 — MCP gateway and security
 - [x] Register list/discover/call gateway tools and route host-local discovery/calls through the private runner client.
@@ -33,7 +33,7 @@
 - [x] Add initial Local MCP Servers management UI under MCP access (responsive/RTL verification pending).
 - [x] Add target/device selectors, write-only secrets, tool allowlist controls and runtime availability messaging.
 - [ ] Verify Arabic RTL, English LTR, mobile and desktop.
-- [ ] Re-run full Go tests/vet and web lint/tests/TypeScript after host-runner changes. The earlier green run predates this phase; latest Actions attempts failed before runner assignment (runner_id=0, no steps/logs), so current code is not yet CI-verified.
+- [ ] Re-run full Go tests/vet and web lint/tests/TypeScript after host-runner changes. The latest Actions attempts still fail before runner assignment (runner_id=0, no steps/logs); current code is not yet CI-verified.
 - [ ] Open a draft PR; do not deploy production.
 
 ## Acceptance criteria
