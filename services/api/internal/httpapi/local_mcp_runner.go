@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/localmcprunner"
@@ -45,4 +46,13 @@ func (h *Handler) runTerminalHostLocalMCP(ctx context.Context, serverID, command
 		return "", err
 	}
 	return string(result), nil
+}
+
+func hostLocalMCPRunnerConfigured() bool {
+	socket := os.Getenv("LOCAL_MCP_RUNNER_SOCKET")
+	if socket == "" || !filepath.IsAbs(socket) {
+		return false
+	}
+	info, err := os.Stat(socket)
+	return err == nil && info.Mode()&os.ModeSocket != 0
 }
