@@ -21,6 +21,16 @@ It also sets `MCP_PUBLIC_ORIGIN=https://terminal.momken.com`, `LOCAL_USER_EMAIL=
 
 The generator refuses to overwrite an existing file, preventing accidental password/key rotation. Keep the generated file securely backed up. Copy its values into the Coolify resource's Environment Variables; do not commit the file or paste secrets into GitHub. If you need to regenerate credentials intentionally, first understand the impact: changing the credential encryption key can make previously encrypted credentials unreadable, and changing database credentials requires a coordinated database update.
 
+## Pre-deployment preflight
+
+After generating `.env.coolify` and preparing the host prerequisites, run this read-only validation on the Docker host:
+
+```sh
+bash deploy/coolify/preflight.sh
+```
+
+It checks Docker/Compose availability, required secret formats and the exact public origin, all three external volumes, the SSH `known_hosts` file, and the rendered Compose configuration. It does not print secret values and does not start, stop, or modify containers. Set `ENV_FILE=/absolute/path/to/file` or `KNOWN_HOSTS_FILE=/absolute/path/to/known_hosts` to override the defaults.
+
 ## Coolify resource
 
 1. Create a **Docker Compose** resource from the GitHub repository `dawoodalbarakani/Momken-Terminal`.
