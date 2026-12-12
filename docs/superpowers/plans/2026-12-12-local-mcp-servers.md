@@ -2,7 +2,7 @@
 
 **Branch:** feat/local-mcp-servers  
 **Base:** main  
-**Status:** In progress
+**Status:** In progress — host runner implementation added; host deployment verification pending
 
 ## Phase 1 — Contracts and persistence
 - [x] Confirm both targets: enrolled device and Terminal API host.
@@ -24,7 +24,7 @@
 - [ ] Add runner integration and failure-isolation tests.
 
 ## Phase 4 — MCP gateway and security
-- [ ] Register list/discover/call gateway tools (list and discovery tools are registered; invocation is pending Agent/runtime bridge).
+- [x] Register list/discover/call gateway tools and route host-local discovery/calls through the private runner client.
 - [x] Enforce owner, MCP scope, device grant, tool allowlist and exact-operation approval checks.
 - [x] Add audit records without arguments, results or secrets.
 - [ ] Test offline, revoked, disabled, unauthorized and oversized-call failures.
