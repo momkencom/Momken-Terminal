@@ -18,7 +18,7 @@ services:
 
   api:
     build:
-      context: .
+      context: ../..
       dockerfile: services/api/Dockerfile
     restart: unless-stopped
     environment:
@@ -62,7 +62,7 @@ services:
 
   web:
     build:
-      context: ./apps/web
+      context: ../../apps/web
       dockerfile: Dockerfile
       args:
         API_INTERNAL_URL: http://api:8081
