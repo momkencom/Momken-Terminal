@@ -25,7 +25,7 @@ services:
       DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}?sslmode=disable
       CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:?Set a 64-character hex key in Coolify}
       MCP_ADMIN_KEY: ${MCP_ADMIN_KEY:-}
-      MCP_PUBLIC_ORIGIN: ${MCP_PUBLIC_ORIGIN:?Set the public HTTPS origin in Coolify}
+      MCP_PUBLIC_ORIGIN: https://terminal.momken.com
       LOCAL_USER_EMAIL: ${LOCAL_USER_EMAIL:-admin@momken.com}
       LOCAL_ADMIN_PASSWORD: ${LOCAL_ADMIN_PASSWORD:-}
       REGISTRATION_MODE: ${REGISTRATION_MODE:-closed}
