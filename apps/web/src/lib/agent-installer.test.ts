@@ -5,8 +5,8 @@ import test from "node:test";
 const installer = readFileSync(new URL("../../public/install.sh", import.meta.url), "utf8");
 
 test("public Agent installer defaults to the Momken Terminal production control plane", () => {
-  assert.match(installer, /^SERVER_URL="https:\/\/terminal\.barakani\.com"$/m);
-  assert.match(installer, /terminal\.barakani\.com\) INSTANCE="production"/);
+  assert.match(installer, /^SERVER_URL="\$\{MOMKEN_TERMINAL_SERVER_URL:-https:\/\/terminal\.barakani\.com\}"$/m);
+  assert.match(installer, /terminal\.momken\.com\|terminal\.barakani\.com\) INSTANCE="production"/);
   assert.doesNotMatch(installer, /^SERVER_URL="https:\/\/dev\.terminal\.momken\.com"$/m);
 });
 
@@ -15,5 +15,5 @@ test("Agent installer still allows an explicit server override", () => {
 });
 
 test("legacy production hostname remains a supported production instance", () => {
-  assert.match(installer, /terminal\.momken\.com\) INSTANCE="production"/);
+  assert.match(installer, /terminal\.momken\.com\|terminal\.barakani\.com\) INSTANCE="production"/);
 });
