@@ -54,7 +54,7 @@ func TestLocalMCPCallUsesStdioWithoutShell(t *testing.T) {
 	if got.ExitCode != 0 { t.Fatalf("local MCP call failed: %s",got.Error) }
 	var response map[string]any
 	if err := json.Unmarshal([]byte(got.Output),&response); err != nil { t.Fatalf("invalid response JSON: %v",err) }
-	if response["result"] == nil { t.Fatalf("missing tool result: %#v",response) }
+	if response["content"] == nil { t.Fatalf("missing MCP tool content: %#v",response) }
 }
 
 func localMCPTestServer() {
