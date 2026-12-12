@@ -187,19 +187,20 @@ func (h *Handler) agentNext(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "could not prepare local MCP task")
 			return
 		}
-		plain, decryptErr := secretbox.Decrypt(h.encryptionKey, payload.EnvironmentCiphertext)
+		plain, decryptErr := secretbox.DecryptBytes(h.encryptionKey, payload.EnvironmentCiphertext)
 		if decryptErr != nil {
 			_, _ = h.db.ExecContext(r.Context(), `UPDATE agent_commands SET state='failed',error='Local MCP environment could not be decrypted',completed_at=now(),payload='{}'::jsonb WHERE id=$1 AND host_id=$2 AND state='running'`, item.ID, hostID)
 			writeError(w, http.StatusInternalServerError, "could not prepare local MCP task")
 			return
 		}
 		var environment map[string]string
-		if err := json.Unmarshal([]byte(plain), &environment); err != nil {
-			clear([]byte(plain))
+		if err := json.Unmarshal(plain, &environment); err != nil {
+			clear(plain)
+			_, _ = h.db.ExecContext(r.Context(), `UPDATE agent_commands SET state='failed',error='Local MCP environment payload is invalid',completed_at=now(),payload='{}'::jsonb WHERE id=$1 AND host_id=$2 AND state='running'`, item.ID, hostID)
 			writeError(w, http.StatusInternalServerError, "could not prepare local MCP environment")
 			return
 		}
-		clear([]byte(plain))
+		clear(plain)
 		var decoded map[string]any
 		if err := json.Unmarshal(item.Payload, &decoded); err != nil { clear(environment); writeError(w,500,"could not prepare local MCP task"); return }
 		decoded["environment"] = environment
