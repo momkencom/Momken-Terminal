@@ -1,0 +1,43 @@
+name: Coolify deployment config
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "deploy/coolify/**"
+      - "services/api/Dockerfile"
+      - "apps/web/Dockerfile"
+      - ".github/workflows/coolify-config.yml"
+  pull_request:
+    paths:
+      - "deploy/coolify/**"
+      - "services/api/Dockerfile"
+      - "apps/web/Dockerfile"
+      - ".github/workflows/coolify-config.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate shell scripts
+        run: |
+          bash -n deploy/coolify/generate-env.sh
+          bash -n deploy/coolify/preflight.sh
+
+      - name: Generate temporary test environment
+        run: |
+          bash deploy/coolify/generate-env.sh "$RUNNER_TEMP/.env.coolify"
+
+      - name: Validate Docker Compose configuration
+        run: |
+          docker compose \
+            --env-file "$RUNNER_TEMP/.env.coolify" \
+            -f deploy/coolify/compose.yaml \
+            config --quiet
