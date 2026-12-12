@@ -165,3 +165,74 @@ func (h *Handler) deleteLocalMCPServer(w http.ResponseWriter, r *http.Request) {
 	if err != nil || count == 0 { writeError(w,404,"local MCP server not found"); return }
 	w.WriteHeader(http.StatusNoContent)
 }
+
+func (h *Handler) setLocalMCPServerEnabled(w http.ResponseWriter, r *http.Request) {
+	userID, ok := h.localMCPUser(w)
+	if !ok { return }
+	enabled := r.PathValue("action") == "enable"
+	var target localmcp.Target
+	var hostID string
+	err := h.db.QueryRowContext(r.Context(), `SELECT target,COALESCE(host_id::text,'') FROM local_mcp_servers WHERE id=$1 AND owner_user_id=$2`,r.PathValue("id"),userID).Scan(&target,&hostID)
+	if errors.Is(err,sql.ErrNoRows) { writeError(w,404,"local MCP server not found"); return }
+	if err != nil { writeError(w,500,"could not load local MCP server"); return }
+	if enabled {
+		if target == localmcp.TargetTerminalHost { writeError(w,503,"terminal-host local MCP runtime is not provisioned"); return }
+		var enrolled bool
+		if err := h.db.QueryRowContext(r.Context(),`SELECT EXISTS(SELECT 1 FROM hosts WHERE id=$1 AND user_id=$2 AND connection_type IN ('hybrid','agent') AND agent_token_hash IS NOT NULL)`,hostID,userID).Scan(&enrolled); err != nil || !enrolled {
+			writeError(w,409,"device Agent enrollment is unavailable"); return
+		}
+	}
+	result,err:=h.db.ExecContext(r.Context(),`UPDATE local_mcp_servers SET enabled=$3,updated_at=now() WHERE id=$1 AND owner_user_id=$2`,r.PathValue("id"),userID,enabled)
+	if err!=nil { writeError(w,500,"could not update local MCP server state"); return }
+	if n,_:=result.RowsAffected(); n==0 { writeError(w,404,"local MCP server not found"); return }
+	action:="local_mcp_server.disabled"
+	if enabled { action="local_mcp_server.enabled" }
+	metadata,_:=json.Marshal(map[string]any{"target":target,"host_id":hostID})
+	if _,err:=h.db.ExecContext(r.Context(),`INSERT INTO audit_events(user_id,actor_type,action,resource_type,resource_id,metadata) VALUES($1,'user',$2,'local_mcp_server',$3,$4::jsonb)`,userID,action,r.PathValue("id"),string(metadata)); err!=nil {
+		writeError(w,500,"could not record local MCP server audit"); return
+	}
+	writeJSON(w,http.StatusOK,map[string]any{"id":r.PathValue("id"),"enabled":enabled})
+}
+
+func (h *Handler) listLocalMCPServerTools(w http.ResponseWriter, r *http.Request) {
+	userID,ok:=h.localMCPUser(w)
+	if !ok { return }
+	var exists bool
+	if err:=h.db.QueryRowContext(r.Context(),`SELECT EXISTS(SELECT 1 FROM local_mcp_servers WHERE id=$1 AND owner_user_id=$2)`,r.PathValue("id"),userID).Scan(&exists); err!=nil || !exists {
+		writeError(w,404,"local MCP server not found"); return
+	}
+	rows,err:=h.db.QueryContext(r.Context(),`SELECT tool_name,tool_description,input_schema,enabled,discovered_at FROM local_mcp_server_tools WHERE server_id=$1 ORDER BY tool_name LIMIT 100`,r.PathValue("id"))
+	if err!=nil { writeError(w,500,"could not load local MCP tools"); return }
+	defer rows.Close()
+	items:=make([]map[string]any,0)
+	for rows.Next() {
+		var name,description string
+		var schema []byte
+		var enabled bool
+		var discovered time.Time
+		if err:=rows.Scan(&name,&description,&schema,&enabled,&discovered); err!=nil { writeError(w,500,"could not load local MCP tools"); return }
+		var parsed any
+		if err:=json.Unmarshal(schema,&parsed); err!=nil { writeError(w,500,"stored local MCP schema is invalid"); return }
+		items=append(items,map[string]any{"name":name,"description":description,"input_schema":parsed,"enabled":enabled,"discovered_at":discovered})
+	}
+	if err:=rows.Err(); err!=nil { writeError(w,500,"could not load local MCP tools"); return }
+	writeJSON(w,http.StatusOK,items)
+}
+
+func (h *Handler) setLocalMCPToolEnabled(w http.ResponseWriter, r *http.Request) {
+	userID,ok:=h.localMCPUser(w)
+	if !ok { return }
+	r.Body=http.MaxBytesReader(w,r.Body,1024)
+	var input struct { Enabled bool `json:"enabled"` }
+	dec:=json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err:=dec.Decode(&input); err!=nil { writeError(w,400,"invalid tool allowlist payload"); return }
+	name:=r.PathValue("toolName")
+	if strings.TrimSpace(name)=="" || len(name)>256 { writeError(w,400,"invalid local MCP tool name"); return }
+	result,err:=h.db.ExecContext(r.Context(),`UPDATE local_mcp_server_tools t SET enabled=$4 FROM local_mcp_servers s WHERE t.server_id=s.id AND s.id=$1 AND s.owner_user_id=$2 AND t.tool_name=$3`,r.PathValue("id"),userID,name,input.Enabled)
+	if err!=nil { writeError(w,500,"could not update local MCP tool allowlist"); return }
+	if n,_:=result.RowsAffected(); n==0 { writeError(w,404,"local MCP server tool not found"); return }
+	metadata,_:=json.Marshal(map[string]any{"tool_name":name,"enabled":input.Enabled})
+	if _,err:=h.db.ExecContext(r.Context(),`INSERT INTO audit_events(user_id,actor_type,action,resource_type,resource_id,metadata) VALUES($1,'user','local_mcp_tool.allowlist_changed','local_mcp_server',$2,$3::jsonb)`,userID,r.PathValue("id"),string(metadata)); err!=nil { writeError(w,500,"could not record local MCP allowlist audit"); return }
+	writeJSON(w,http.StatusOK,map[string]any{"tool_name":name,"enabled":input.Enabled})
+}
