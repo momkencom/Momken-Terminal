@@ -233,7 +233,6 @@ func authorizePeer(conn *net.UnixConn, allowedUID uint) error {
 
 func handleConnection(conn net.Conn, cfg runnerConfig) {
 	_ = conn.SetDeadline(time.Now().Add(35 * time.Second))
-	decoder := json.NewDecoder(io.LimitReader(conn, maxRunnerFrame+1))
 	raw, readErr := io.ReadAll(io.LimitReader(conn, maxRunnerFrame+1))
 	if readErr != nil || len(raw) > maxRunnerFrame {
 		_ = json.NewEncoder(conn).Encode(runnerResponse{Error:"runner request exceeds frame limit"})
