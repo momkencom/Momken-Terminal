@@ -71,18 +71,34 @@ func main() {
 	flag.Parse()
 	cfg.executableRoots = splitRoots(execRoots)
 	cfg.workingRoots = splitRoots(cwdRoots)
-	if cfg.peerUID == 0 {
-		fmt.Fprintln(os.Stderr, "refusing to start without --peer-uid")
-		os.Exit(2)
-	}
-	if cfg.concurrency < 1 || cfg.concurrency > 64 {
-		fmt.Fprintln(os.Stderr, "concurrency must be between 1 and 64")
+	if err := validateRunnerConfig(cfg); err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
 	if err := serve(cfg); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+
+func validateRunnerConfig(cfg runnerConfig) error {
+	if cfg.peerUID == 0 {
+		return errors.New("refusing to start without --peer-uid")
+	}
+	if cfg.socketGID == 0 {
+		return errors.New("refusing to start without --socket-gid")
+	}
+	if cfg.concurrency < 1 || cfg.concurrency > 64 {
+		return errors.New("concurrency must be between 1 and 64")
+	}
+	if len(cfg.executableRoots) == 0 {
+		return errors.New("at least one executable root is required")
+	}
+	if len(cfg.workingRoots) == 0 {
+		return errors.New("at least one working directory root is required")
+	}
+	return nil
 }
 
 func splitRoots(value string) []string {
