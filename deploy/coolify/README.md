@@ -2,27 +2,47 @@
 
 This is the Coolify-specific Docker Compose entry point. It keeps the existing production data volume names and builds the API and web images from this repository.
 
+## Generate secrets automatically
+
+Run this once on a trusted workstation or the Coolify host from the repository root:
+
+```sh
+bash deploy/coolify/generate-env.sh
+```
+
+The script creates `.env.coolify` with restrictive permissions (`0600`) and generates fresh cryptographically random values using OpenSSL:
+
+- `POSTGRES_PASSWORD`: 64 hexadecimal characters
+- `CREDENTIAL_ENCRYPTION_KEY`: exactly 64 hexadecimal characters
+- `MCP_ADMIN_KEY`: exactly 64 hexadecimal characters
+- `LOCAL_ADMIN_PASSWORD`: 64 hexadecimal characters
+
+It also sets `MCP_PUBLIC_ORIGIN=https://terminal.momken.com`, `LOCAL_USER_EMAIL=admin@momken.com`, and `REGISTRATION_MODE=closed`.
+
+The generator refuses to overwrite an existing file, preventing accidental password/key rotation. Keep the generated file securely backed up. Copy its values into the Coolify resource's Environment Variables; do not commit the file or paste secrets into GitHub. If you need to regenerate credentials intentionally, first understand the impact: changing the credential encryption key can make previously encrypted credentials unreadable, and changing database credentials requires a coordinated database update.
+
 ## Coolify resource
 
 1. Create a **Docker Compose** resource from the GitHub repository `dawoodalbarakani/Momken-Terminal`.
 2. Select branch `main`.
 3. Set the Compose file path to `deploy/coolify/compose.yaml`.
 4. Set the web service as the only public service and expose container port `3000`.
-5. Configure the public domain on the web service with HTTPS enabled. Do not publish the API or PostgreSQL ports.
-6. Set the required environment variables below in the Coolify resource. Use generated, unique values; never commit secrets.
+5. Configure the public domain on the web service as `https://terminal.momken.com` with HTTPS enabled.
+6. Add the generated values from `.env.coolify` to the Coolify resource Environment Variables. Keep the values private.
+7. Ensure `MCP_PUBLIC_ORIGIN=https://terminal.momken.com` is present exactly as shown.
 
 ## Required environment variables
 
-- `POSTGRES_USER`
-- `POSTGRES_PASSWORD` (at least 20 random characters)
-- `POSTGRES_DB`
-- `CREDENTIAL_ENCRYPTION_KEY` (exactly 64 hexadecimal characters; keep the original key backed up)
-- `MCP_PUBLIC_ORIGIN` (exact HTTPS origin, e.g. `https://terminal.example.com`)
+The generator supplies all required values:
 
-Recommended:
-- `LOCAL_USER_EMAIL`
-- `LOCAL_ADMIN_PASSWORD` (at least 16 characters; retain it securely if the application bootstrap requires it)
-- `MCP_ADMIN_KEY` (64 hexadecimal characters if headless MCP administration is needed)
+- `POSTGRES_USER=momken_terminal`
+- `POSTGRES_PASSWORD` (64 hexadecimal characters)
+- `POSTGRES_DB=momken_terminal`
+- `CREDENTIAL_ENCRYPTION_KEY` (exactly 64 hexadecimal characters; keep the original key backed up)
+- `MCP_ADMIN_KEY` (64 hexadecimal characters)
+- `MCP_PUBLIC_ORIGIN=https://terminal.momken.com`
+- `LOCAL_USER_EMAIL=admin@momken.com`
+- `LOCAL_ADMIN_PASSWORD` (64 hexadecimal characters)
 - `REGISTRATION_MODE=closed`
 
 Optional SMTP and monitoring settings are listed in `.env.production.example`. Coolify injects these values into the Compose interpolation environment; this file intentionally does not depend on a server-side `.env.production` file.
@@ -53,7 +73,7 @@ The API mounts `/etc/momken-terminal/ssh/known_hosts` read-only at `/home/app/.s
 
 - Deploy from Coolify only after the required variables, persistent volumes, and SSH known_hosts file are in place.
 - Confirm `db`, `api`, and `web` become healthy.
-- Confirm the public web domain serves HTTPS and that `/healthz`, `/mcp`, `/oauth/*`, and `/.well-known/*` are routed through the web service.
+- Confirm `https://terminal.momken.com` serves HTTPS and that `/healthz`, `/mcp`, `/oauth/*`, and `/.well-known/*` are routed through the web service.
 - Verify OAuth metadata uses the exact `MCP_PUBLIC_ORIGIN`.
 - Take a database backup and test restore procedures before production cutover.
 
