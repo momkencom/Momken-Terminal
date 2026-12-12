@@ -232,3 +232,15 @@ func (h *Handler) setLocalMCPToolEnabled(w http.ResponseWriter, r *http.Request)
 	if _,err:=h.db.ExecContext(r.Context(),`INSERT INTO audit_events(user_id,actor_type,action,resource_type,resource_id,metadata) VALUES($1,'user','local_mcp_tool.allowlist_changed','local_mcp_server',$2,$3::jsonb)`,userID,r.PathValue("id"),string(metadata)); err!=nil { writeError(w,500,"could not record local MCP allowlist audit"); return }
 	writeJSON(w,http.StatusOK,map[string]any{"tool_name":name,"enabled":input.Enabled})
 }
+
+func decryptLocalMCPArgs(key []byte, ciphertext string) ([]string, error) {
+	plain,err:=secretbox.DecryptBytes(key,ciphertext)
+	if err!=nil { return nil,err }
+	defer clear(plain)
+	var args []string
+	if err:=json.Unmarshal(plain,&args); err!=nil { return nil,err }
+	if len(args)>localmcp.MaxArgs { return nil,errors.New("stored local MCP arguments exceed limit") }
+	for _,arg:=range args { if len(arg)>localmcp.MaxArgBytes || strings.ContainsRune(arg,0) { return nil,errors.New("stored local MCP argument is invalid") } }
+	if args==nil { args=[]string{} }
+	return args,nil
+}
