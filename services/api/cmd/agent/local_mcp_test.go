@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -58,7 +57,6 @@ func TestLocalMCPCallUsesStdioWithoutShell(t *testing.T) {
 }
 
 func localMCPTestServer() {
-	_ = exec.Command // keep helper isolated from the production process launcher
 	dec := json.NewDecoder(os.Stdin)
 	enc := json.NewEncoder(os.Stdout)
 	var initialize map[string]any
