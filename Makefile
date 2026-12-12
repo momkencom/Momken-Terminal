@@ -2,6 +2,8 @@
 SHELL := /usr/bin/env bash
 .SHELLFLAGS := -Eeuo pipefail -c
 
+ENV ?= production
+
 ROOT_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 ENV_FILE ?= $(ROOT_DIR)/.env.production
 COMPOSE_FILE ?= $(ROOT_DIR)/deploy/production/compose.yaml
