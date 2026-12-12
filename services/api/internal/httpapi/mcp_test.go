@@ -320,6 +320,34 @@ func TestMCPOriginGuardAllowsConfiguredPublicOriginBehindProxy(t *testing.T) {
 	}
 }
 
+func TestMCPOriginGuardAllowsTrustedForwardedHostBehindProxy(t *testing.T) {
+	h := &Handler{mcpPublicOrigin: "https://mcp.example.test"}
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	req := httptest.NewRequest("POST", "http://api:8081/mcp", nil)
+	req.Host = "api:8081"
+	req.Header.Set("X-Forwarded-Host", "mcp.example.test")
+	req.Header.Set("Origin", "https://mcp.example.test")
+	rec := httptest.NewRecorder()
+	h.mcpOriginGuard(next).ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("trusted forwarded public host blocked: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestMCPOriginGuardRejectsUntrustedForwardedHost(t *testing.T) {
+	h := &Handler{mcpPublicOrigin: "https://mcp.example.test"}
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	req := httptest.NewRequest("POST", "http://api:8081/mcp", nil)
+	req.Host = "api:8081"
+	req.Header.Set("X-Forwarded-Host", "attacker.example")
+	req.Header.Set("Origin", "https://mcp.example.test")
+	rec := httptest.NewRecorder()
+	h.mcpOriginGuard(next).ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("untrusted forwarded host allowed: %d", rec.Code)
+	}
+}
+
 func TestMCPOriginGuardRejectsCrossSiteFetchAndMalformedOrigin(t *testing.T) {
 	h := &Handler{mcpPublicOrigin: "http://127.0.0.1:3000"}
 	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })

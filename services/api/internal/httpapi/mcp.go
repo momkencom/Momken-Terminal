@@ -976,7 +976,19 @@ func (h *Handler) mcpOriginGuard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if h.mcpPublicOrigin != "" {
 			allowed, err := url.Parse(h.mcpPublicOrigin)
-			if err != nil || allowed.Host == "" || !strings.EqualFold(r.Host, allowed.Host) {
+			requestHost := r.Host
+			// Reverse proxies may connect to the API using an internal service
+			// hostname (for example, api:8081). In that case validate the
+			// original public host supplied by the trusted proxy instead.
+			if forwardedHost := strings.TrimSpace(r.Header.Get("X-Forwarded-Host")); forwardedHost != "" {
+				// A comma-separated chain is ambiguous here; accept only one host.
+				if strings.Contains(forwardedHost, ",") {
+					http.Error(w, "invalid MCP forwarded Host header", http.StatusForbidden)
+					return
+				}
+				requestHost = forwardedHost
+			}
+			if err != nil || allowed.Host == "" || !strings.EqualFold(requestHost, allowed.Host) {
 				http.Error(w, "invalid MCP Host header", http.StatusForbidden)
 				return
 			}
