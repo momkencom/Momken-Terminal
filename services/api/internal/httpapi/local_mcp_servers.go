@@ -163,7 +163,7 @@ func (h *Handler) deleteLocalMCPServer(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) setLocalMCPServerEnabled(w http.ResponseWriter, r *http.Request) {
-	userID, ok := h.localMCPUser(w)
+	userID, ok := h.localMCPUser(w,r)
 	if !ok { return }
 	enabled := strings.HasSuffix(r.URL.Path, "/enable")
 	var target localmcp.Target
@@ -191,7 +191,7 @@ func (h *Handler) setLocalMCPServerEnabled(w http.ResponseWriter, r *http.Reques
 }
 
 func (h *Handler) listLocalMCPServerTools(w http.ResponseWriter, r *http.Request) {
-	userID,ok:=h.localMCPUser(w)
+	userID,ok:=h.localMCPUser(w,r)
 	if !ok { return }
 	var exists bool
 	if err:=h.db.QueryRowContext(r.Context(),`SELECT EXISTS(SELECT 1 FROM local_mcp_servers WHERE id=$1 AND owner_user_id=$2)`,r.PathValue("id"),userID).Scan(&exists); err!=nil || !exists {
@@ -216,7 +216,7 @@ func (h *Handler) listLocalMCPServerTools(w http.ResponseWriter, r *http.Request
 }
 
 func (h *Handler) setLocalMCPToolEnabled(w http.ResponseWriter, r *http.Request) {
-	userID,ok:=h.localMCPUser(w)
+	userID,ok:=h.localMCPUser(w,r)
 	if !ok { return }
 	r.Body=http.MaxBytesReader(w,r.Body,1024)
 	var input struct { Enabled bool `json:"enabled"` }
