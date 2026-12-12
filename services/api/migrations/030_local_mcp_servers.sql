@@ -66,3 +66,17 @@ ALTER TABLE agent_commands
     'local_mcp_start','local_mcp_stop','local_mcp_health',
     'local_mcp_discover','local_mcp_call'
   ));
+
+-- Local MCP invocations use the existing exact-operation human approval lifecycle.
+ALTER TABLE mcp_approvals
+  DROP CONSTRAINT IF EXISTS mcp_approvals_tool_check;
+ALTER TABLE mcp_approvals
+  ADD CONSTRAINT mcp_approvals_tool_check CHECK (tool IN (
+    'write_file', 'run_command', 'upload_file', 'sftp_write', 'sftp_delete',
+    'sftp_rename', 'sftp_mkdir', 'docker_container_action', 'systemd_service_action',
+    'terminal_session_open', 'terminal_session_write', 'terminal_session_resize',
+    'terminal_session_close', 'terminal_tunnel_create', 'terminal_tunnel_close',
+    'ssh_key_install', 'host_key_trust', 'host_key_untrust', 'agent_revoke', 'host_delete',
+    'agent.status.inspect', 'agent.origin.validate', 'systemd.unit.restart', 'agent.config.update',
+    'local_mcp_tool_call'
+  ));
