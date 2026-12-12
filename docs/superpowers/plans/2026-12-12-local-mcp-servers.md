@@ -33,7 +33,7 @@
 - [x] Add initial Local MCP Servers management UI under MCP access (responsive/RTL verification pending).
 - [x] Add target/device selectors, write-only secrets, tool allowlist controls and runtime availability messaging.
 - [ ] Verify Arabic RTL, English LTR, mobile and desktop.
-- [x] Run full Go tests and go vet; run targeted ESLint, web tests and TypeScript checks successfully in GitHub Actions.
+- [ ] Re-run full Go tests/vet and web lint/tests/TypeScript after host-runner changes. The earlier green run predates this phase; latest Actions attempts failed before runner assignment (runner_id=0, no steps/logs), so current code is not yet CI-verified.
 - [ ] Open a draft PR; do not deploy production.
 
 ## Acceptance criteria
