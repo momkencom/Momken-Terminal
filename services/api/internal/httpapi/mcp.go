@@ -565,7 +565,7 @@ func (h *Handler) consumeMCPApproval(ctx context.Context, auth mcpAuth, approval
 	if _, err := h.db.ExecContext(ctx, `UPDATE mcp_approvals SET status='expired' WHERE id=$1 AND user_id=$2 AND token_id=$3 AND host_id IS NOT DISTINCT FROM NULLIF($4,'')::uuid AND tool=$5 AND payload_sha256=$6 AND expires_at<=now() AND status IN ('pending','approved')`, approvalID, auth.userID, auth.tokenID, hostID, tool, hash); err != nil {
 		return err
 	}
-	result, err := h.db.ExecContext(ctx, `UPDATE mcp_approvals SET status='consumed',consumed_at=now() WHERE id=$1 AND user_id=$2 AND token_id=$3 AND host_id=$4 AND tool=$5 AND payload_sha256=$6 AND status='approved' AND expires_at>now() AND consumed_at IS NULL`, approvalID, auth.userID, auth.tokenID, hostID, tool, hash)
+	result, err := h.db.ExecContext(ctx, `UPDATE mcp_approvals SET status='consumed',consumed_at=now() WHERE id=$1 AND user_id=$2 AND token_id=$3 AND host_id IS NOT DISTINCT FROM NULLIF($4,'')::uuid AND tool=$5 AND payload_sha256=$6 AND status='approved' AND expires_at>now() AND consumed_at IS NULL`, approvalID, auth.userID, auth.tokenID, hostID, tool, hash)
 	if err != nil {
 		return err
 	}
