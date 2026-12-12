@@ -210,7 +210,7 @@ func serve(cfg config) error {
 		var out result
 		if cmd.Kind == "terminal_open" {
 			out = startAgentTerminal(cfg, cmd)
-		} else if cmd.Kind == "job_exec" {
+		} else if cmd.Kind == "job_exec" || cmd.Kind == "local_mcp_discover" || cmd.Kind == "local_mcp_call" {
 			out = executeAgentJob(cfg, cmd)
 		} else {
 			out = executeTask(cfg, cmd)
@@ -428,7 +428,7 @@ func executeTaskContext(ctx context.Context, cfg config, c command) result {
 			return result{ID:c.ID, ExitCode:-1, Error:"invalid local MCP task payload"}
 		}
 		if c.Kind == "local_mcp_discover" { payload.Operation = "tools/list" } else { payload.Operation = "tools/call" }
-		return executeLocalMCPTask(c,payload)
+		return executeLocalMCPTask(ctx,c,payload)
 	}
 	if c.Kind == "job_exec" {
 		var payload struct {
