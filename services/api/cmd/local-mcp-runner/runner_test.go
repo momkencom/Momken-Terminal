@@ -96,3 +96,14 @@ func TestRunnerAcceptsOnlyELFBinariesNotExecutableScripts(t *testing.T) {
 	if err := os.WriteFile(binary, []byte{0x7f,'E','L','F',0,0,0,0}, 0700); err != nil { t.Fatal(err) }
 	if !isELFExecutable(binary) { t.Fatal("ELF executable should be accepted") }
 }
+
+func TestRunnerConfigRequiresPeerUIDAndSocketGID(t *testing.T) {
+	cfg := runnerConfig{peerUID: 1001, socketGID: 0, concurrency: 4, executableRoots: []string{"/usr/local/lib/momken-mcp"}}
+	if err := validateRunnerConfig(cfg); err == nil {
+		t.Fatal("runner must refuse to start without an explicit socket group")
+	}
+	cfg.socketGID = 1002
+	if err := validateRunnerConfig(cfg); err != nil {
+		t.Fatalf("valid runner config rejected: %v", err)
+	}
+}
