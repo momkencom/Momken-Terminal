@@ -35,6 +35,12 @@ import (
 
 type localMCPServerListInput struct{}
 type localMCPServerToolsInput struct { ServerID string `json:"server_id" jsonschema:"ID returned by local_mcp_servers_list"` }
+type localMCPToolCallInput struct {
+	ServerID string `json:"server_id" jsonschema:"ID returned by local_mcp_servers_list"`
+	ToolName string `json:"tool_name" jsonschema:"Exact backend tool name from local_mcp_server_tools_list"`
+	Arguments map[string]any `json:"arguments,omitempty" jsonschema:"Arguments matching the discovered backend tool schema"`
+	ApprovalID string `json:"approval_id,omitempty" jsonschema:"Approval ID after owner approval when required"`
+}
 
 type composePreviewProjectInput struct{ Project string }
 type composePreviewRenderInput struct {
@@ -3669,6 +3675,47 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		if err := rows.Err(); err != nil { return nil,nil,err }
 		audit(ctx,"local_mcp_server_tools_list","",map[string]any{"server_id":in.ServerID,"tool_count":len(out)})
 		return nil,out,nil
+	})
+
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "local_mcp_tool_call", Title: "Call a local MCP tool", Description: "Invoke one enabled tool on an owner-configured device-local MCP server through its enrolled Agent. Requires exec scope, device grant and per-tool allowlist; configured approvals are enforced. The local process receives only the registered executable, argv and environment.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in localMCPToolCallInput) (*mcp.CallToolResult, map[string]any, error) {
+		if err := require("exec"); err != nil { return nil,nil,err }
+		if strings.TrimSpace(in.ServerID)=="" || strings.TrimSpace(in.ToolName)=="" || len(in.ToolName)>256 { return nil,nil,errors.New("server_id and tool_name are required") }
+		var target localmcp.Target
+		var hostID, command, workingDirectory, envCiphertext string
+		var argsJSON []byte
+		var enabled, approvalRequired bool
+		err := h.db.QueryRowContext(ctx,`SELECT target,COALESCE(host_id::text,''),command,args,working_directory,environment_ciphertext,enabled,approval_required FROM local_mcp_servers WHERE id=$1 AND owner_user_id=$2`,in.ServerID,auth.userID).Scan(&target,&hostID,&command,&argsJSON,&workingDirectory,&envCiphertext,&enabled,&approvalRequired)
+		if err != nil { return nil,nil,errors.New("local MCP server not found") }
+		if target != localmcp.TargetDevice { return nil,nil,errors.New("terminal-host local MCP runtime is not provisioned") }
+		if !enabled { return nil,nil,errors.New("local MCP server is disabled") }
+		if !mcpTokenHostAllowed(ctx,h.db,auth,hostID) { return nil,nil,errors.New("MCP token is not allowed to access this device") }
+		var allowed bool
+		if err := h.db.QueryRowContext(ctx,`SELECT EXISTS(SELECT 1 FROM local_mcp_server_tools WHERE server_id=$1 AND tool_name=$2 AND enabled=TRUE)`,in.ServerID,in.ToolName).Scan(&allowed); err != nil { return nil,nil,err }
+		if !allowed { return nil,nil,errors.New("local MCP tool is not enabled in the server allowlist") }
+		var connectionType string
+		var agentOnline bool
+		if err := h.db.QueryRowContext(ctx,`SELECT connection_type,COALESCE(agent_last_seen_at>now()-interval '90 seconds',false) FROM hosts WHERE id=$1 AND user_id=$2`,hostID,auth.userID).Scan(&connectionType,&agentOnline); err != nil { return nil,nil,errors.New("local MCP device is unavailable") }
+		if (connectionType!="hybrid" && connectionType!="agent") || !agentOnline { return nil,nil,errors.New("local MCP device Agent is offline or not enrolled") }
+		var args []string
+		if err := json.Unmarshal(argsJSON,&args); err != nil { return nil,nil,errors.New("stored local MCP arguments are invalid") }
+		operationHash := mcpApprovalPayloadHash("local_mcp_tool_call",hostID,struct{ ServerID, ToolName string; Arguments map[string]any }{in.ServerID,in.ToolName,in.Arguments})
+		if approvalRequired || auth.requireApproval {
+			if in.ApprovalID=="" {
+				id,e:=h.createMCPApproval(ctx,auth,hostID,"local_mcp_tool_call",operationHash,map[string]any{"server_id":in.ServerID,"tool_name":in.ToolName})
+				if e!=nil { return nil,nil,errors.New("could not create local MCP approval request") }
+				return nil,map[string]any{"status":"approval_required","approval_id":id},nil
+			}
+			if err:=h.consumeMCPApproval(ctx,auth,in.ApprovalID,hostID,"local_mcp_tool_call",operationHash); err!=nil { return nil,nil,err }
+		}
+		payload:=map[string]any{"command":command,"args":args,"working_directory":workingDirectory,"environment_ciphertext":envCiphertext,"tool_name":in.ToolName,"arguments":in.Arguments}
+		started:=time.Now()
+		output,taskErr:=h.runAgentTask(ctx,hostID,auth.userID,"local_mcp_call",payload,30*time.Second)
+		duration:=time.Since(started).Milliseconds()
+		audit(ctx,"local_mcp_tool_call",hostID,map[string]any{"server_id":in.ServerID,"tool_name":in.ToolName,"duration_ms":duration,"success":taskErr==nil,"approval_id":in.ApprovalID})
+		if taskErr!=nil { return nil,nil,taskErr }
+		var result map[string]any
+		if err:=json.Unmarshal([]byte(output),&result); err!=nil { return nil,nil,errors.New("Agent returned an invalid local MCP result") }
+		return nil,result,nil
 	})
 	return server
 }
