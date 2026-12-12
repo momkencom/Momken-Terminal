@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/agentprotocol"
+	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/secretbox"
 )
 
 type agentEnrollmentInput struct {
@@ -177,6 +178,35 @@ func (h *Handler) agentNext(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, "could not retrieve command")
 		return
 	}
+	if item.TaskKind == "local_mcp_discover" || item.TaskKind == "local_mcp_call" {
+		var payload struct {
+			EnvironmentCiphertext string `json:"environment_ciphertext"`
+		}
+		if err := json.Unmarshal(item.Payload, &payload); err != nil {
+			_, _ = h.db.ExecContext(r.Context(), `UPDATE agent_commands SET state='failed',error='Local MCP task payload is invalid',completed_at=now(),payload='{}'::jsonb WHERE id=$1 AND host_id=$2 AND state='running'`, item.ID, hostID)
+			writeError(w, http.StatusInternalServerError, "could not prepare local MCP task")
+			return
+		}
+		plain, decryptErr := secretbox.Decrypt(h.encryptionKey, payload.EnvironmentCiphertext)
+		if decryptErr != nil {
+			_, _ = h.db.ExecContext(r.Context(), `UPDATE agent_commands SET state='failed',error='Local MCP environment could not be decrypted',completed_at=now(),payload='{}'::jsonb WHERE id=$1 AND host_id=$2 AND state='running'`, item.ID, hostID)
+			writeError(w, http.StatusInternalServerError, "could not prepare local MCP task")
+			return
+		}
+		var environment map[string]string
+		if err := json.Unmarshal([]byte(plain), &environment); err != nil {
+			clear([]byte(plain))
+			writeError(w, http.StatusInternalServerError, "could not prepare local MCP environment")
+			return
+		}
+		clear([]byte(plain))
+		var decoded map[string]any
+		if err := json.Unmarshal(item.Payload, &decoded); err != nil { clear(environment); writeError(w,500,"could not prepare local MCP task"); return }
+		decoded["environment"] = environment
+		delete(decoded,"environment_ciphertext")
+		item.Payload, _ = json.Marshal(decoded)
+		clear(environment)
+	}
 	if item.TaskKind == "job_exec" {
 		job, decryptErr := decryptAgentJobPayload(h.encryptionKey, item.Payload)
 		if decryptErr != nil {
@@ -240,7 +270,7 @@ func (h *Handler) agentResult(w http.ResponseWriter, r *http.Request) {
 		in.Output, in.Error = redactAgentJobResult(in.Output, in.Error, job.Environment)
 		clear(job.Environment)
 	}
-	result, err := h.db.ExecContext(r.Context(), `UPDATE agent_commands SET state=CASE WHEN state='cancel_requested' THEN 'cancelled' WHEN $3<>'' THEN 'failed' ELSE 'completed' END,output=$4,exit_code=$5,error=CASE WHEN state='cancel_requested' THEN 'cancelled' ELSE $3 END,completed_at=now(),payload=CASE WHEN task_kind='job_exec' THEN '{}'::jsonb ELSE payload END WHERE id=$1 AND host_id=$2 AND state IN ('running','cancel_requested')`, in.ID, hostID, in.Error, in.Output, in.ExitCode)
+	result, err := h.db.ExecContext(r.Context(), `UPDATE agent_commands SET state=CASE WHEN state='cancel_requested' THEN 'cancelled' WHEN $3<>'' THEN 'failed' ELSE 'completed' END,output=$4,exit_code=$5,error=CASE WHEN state='cancel_requested' THEN 'cancelled' ELSE $3 END,completed_at=now(),payload=CASE WHEN task_kind IN ('job_exec','local_mcp_discover','local_mcp_call') THEN '{}'::jsonb ELSE payload END WHERE id=$1 AND host_id=$2 AND state IN ('running','cancel_requested')`, in.ID, hostID, in.Error, in.Output, in.ExitCode)
 	if err != nil {
 		writeError(w, 500, "could not save command result")
 		return
