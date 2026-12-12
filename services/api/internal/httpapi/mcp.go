@@ -557,12 +557,12 @@ func (h *Handler) createMCPApproval(ctx context.Context, auth mcpAuth, hostID, t
 		return "", err
 	}
 	var id string
-	err = h.db.QueryRowContext(ctx, `INSERT INTO mcp_approvals(user_id,token_id,host_id,tool,payload_sha256,payload_summary,expires_at) VALUES($1,$2,$3,$4,$5,$6,now()+interval '10 minutes') RETURNING id::text`, auth.userID, auth.tokenID, hostID, tool, hash, encoded).Scan(&id)
+	err = h.db.QueryRowContext(ctx, `INSERT INTO mcp_approvals(user_id,token_id,host_id,tool,payload_sha256,payload_summary,expires_at) VALUES($1,$2,NULLIF($3,'')::uuid,$4,$5,$6,now()+interval '10 minutes') RETURNING id::text`, auth.userID, auth.tokenID, hostID, tool, hash, encoded).Scan(&id)
 	return id, err
 }
 
 func (h *Handler) consumeMCPApproval(ctx context.Context, auth mcpAuth, approvalID, hostID, tool string, hash []byte) error {
-	if _, err := h.db.ExecContext(ctx, `UPDATE mcp_approvals SET status='expired' WHERE id=$1 AND user_id=$2 AND token_id=$3 AND host_id=$4 AND tool=$5 AND payload_sha256=$6 AND expires_at<=now() AND status IN ('pending','approved')`, approvalID, auth.userID, auth.tokenID, hostID, tool, hash); err != nil {
+	if _, err := h.db.ExecContext(ctx, `UPDATE mcp_approvals SET status='expired' WHERE id=$1 AND user_id=$2 AND token_id=$3 AND host_id IS NOT DISTINCT FROM NULLIF($4,'')::uuid AND tool=$5 AND payload_sha256=$6 AND expires_at<=now() AND status IN ('pending','approved')`, approvalID, auth.userID, auth.tokenID, hostID, tool, hash); err != nil {
 		return err
 	}
 	result, err := h.db.ExecContext(ctx, `UPDATE mcp_approvals SET status='consumed',consumed_at=now() WHERE id=$1 AND user_id=$2 AND token_id=$3 AND host_id=$4 AND tool=$5 AND payload_sha256=$6 AND status='approved' AND expires_at>now() AND consumed_at IS NULL`, approvalID, auth.userID, auth.tokenID, hostID, tool, hash)
