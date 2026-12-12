@@ -56,7 +56,7 @@ export function LocalMCPManager({ locale }: Props) {
     }
   }, [ar]);
 
-  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => { void Promise.resolve().then(() => refresh()); }, [refresh]);
 
   async function createServer(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
