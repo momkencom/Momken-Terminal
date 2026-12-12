@@ -52,6 +52,7 @@ type runnerResponse struct {
 type runnerConfig struct {
 	socket string
 	peerUID uint
+	socketGID uint
 	executableRoots []string
 	workingRoots []string
 	concurrency int
@@ -61,7 +62,8 @@ func main() {
 	var cfg runnerConfig
 	var execRoots, cwdRoots string
 	flag.StringVar(&cfg.socket, "socket", "/run/momken-terminal/local-mcp.sock", "private Unix socket path")
-	flag.UintVar(&cfg.peerUID, "peer-uid", 0, "only accept this connecting UID (0 disables UID restriction; not recommended)")
+	flag.UintVar(&cfg.peerUID, "peer-uid", 0, "only accept this connecting UID (required)")
+	flag.UintVar(&cfg.socketGID, "socket-gid", 0, "group ID allowed to connect to the private socket (required)")
 	flag.StringVar(&execRoots, "executable-roots", "/usr/local/lib/momken-mcp", "comma-separated executable allowlist roots")
 	flag.StringVar(&cwdRoots, "working-roots", "/var/lib/momken-mcp", "comma-separated working-directory roots")
 	flag.IntVar(&cfg.concurrency, "concurrency", 8, "maximum concurrent MCP child processes")
@@ -182,7 +184,7 @@ func serve(cfg runnerConfig) error {
 	listener, err := net.ListenUnix("unix", addr)
 	if err != nil { return err }
 	defer func(){ listener.Close(); os.Remove(cfg.socket) }()
-	if err := os.Chmod(cfg.socket, 0660); err != nil { return err }
+	if err := os.Chmod(cfg.socket, 0660); err != nil { return err }\n\tif err := os.Chown(cfg.socket, -1, int(cfg.socketGID)); err != nil { return fmt.Errorf("could not set runner socket group: %w", err) }
 	var active sync.WaitGroup
 	sem := make(chan struct{}, cfg.concurrency)
 	for {
