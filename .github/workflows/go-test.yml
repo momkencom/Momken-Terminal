@@ -1,0 +1,30 @@
+name: Go tests
+
+on:
+  push:
+    branches:
+      - main
+      - feat/local-mcp-servers
+  pull_request:
+    paths:
+      - "services/api/**"
+      - ".github/workflows/go-test.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: services/api/go.mod
+          cache-dependency-path: services/api/go.sum
+      - name: Run Go tests
+        working-directory: services/api
+        run: go test ./...
+      - name: Run Go vet
+        working-directory: services/api
+        run: go vet ./...
