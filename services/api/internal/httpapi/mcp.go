@@ -25,6 +25,7 @@ import (
 	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/composepreview"
 	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/hosts"
 	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/keyvault"
+	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/localmcp"
 	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/secretbox"
 	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/sshconfig"
 	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/terminal"
