@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS local_mcp_servers (
   host_id UUID REFERENCES hosts(id) ON DELETE CASCADE,
   transport TEXT NOT NULL DEFAULT 'stdio' CHECK (transport = 'stdio'),
   command TEXT NOT NULL,
-  args JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(args) = 'array'),
+  args_ciphertext TEXT NOT NULL,
   working_directory TEXT NOT NULL DEFAULT '',
   environment_ciphertext TEXT NOT NULL DEFAULT '',
   enabled BOOLEAN NOT NULL DEFAULT FALSE,
