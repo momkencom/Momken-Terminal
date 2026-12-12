@@ -169,7 +169,7 @@ func (h *Handler) deleteLocalMCPServer(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) setLocalMCPServerEnabled(w http.ResponseWriter, r *http.Request) {
 	userID, ok := h.localMCPUser(w)
 	if !ok { return }
-	enabled := r.PathValue("action") == "enable"
+	enabled := strings.HasSuffix(r.URL.Path, "/enable")
 	var target localmcp.Target
 	var hostID string
 	err := h.db.QueryRowContext(r.Context(), `SELECT target,COALESCE(host_id::text,'') FROM local_mcp_servers WHERE id=$1 AND owner_user_id=$2`,r.PathValue("id"),userID).Scan(&target,&hostID)
