@@ -172,10 +172,13 @@ func (h *Handler) setLocalMCPServerEnabled(w http.ResponseWriter, r *http.Reques
 	if errors.Is(err,sql.ErrNoRows) { writeError(w,404,"local MCP server not found"); return }
 	if err != nil { writeError(w,500,"could not load local MCP server"); return }
 	if enabled {
-		if target == localmcp.TargetTerminalHost { writeError(w,503,"terminal-host local MCP runtime is not provisioned"); return }
-		var enrolled bool
-		if err := h.db.QueryRowContext(r.Context(),`SELECT EXISTS(SELECT 1 FROM hosts WHERE id=$1 AND user_id=$2 AND connection_type IN ('hybrid','agent') AND agent_token_hash IS NOT NULL)`,hostID,userID).Scan(&enrolled); err != nil || !enrolled {
-			writeError(w,409,"device Agent enrollment is unavailable"); return
+		if target == localmcp.TargetTerminalHost {
+			if !hostLocalMCPRunnerConfigured() { writeError(w,503,"terminal-host MCP runner is not provisioned or its private socket is unavailable"); return }
+		} else {
+			var enrolled bool
+			if err := h.db.QueryRowContext(r.Context(),`SELECT EXISTS(SELECT 1 FROM hosts WHERE id=$1 AND user_id=$2 AND connection_type IN ('hybrid','agent') AND agent_token_hash IS NOT NULL)`,hostID,userID).Scan(&enrolled); err != nil || !enrolled {
+				writeError(w,409,"device Agent enrollment is unavailable"); return
+			}
 		}
 	}
 	result,err:=h.db.ExecContext(r.Context(),`UPDATE local_mcp_servers SET enabled=$3,updated_at=now() WHERE id=$1 AND owner_user_id=$2`,r.PathValue("id"),userID,enabled)
