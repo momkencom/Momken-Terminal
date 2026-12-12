@@ -244,3 +244,36 @@ func decryptLocalMCPArgs(key []byte, ciphertext string) ([]string, error) {
 	if args==nil { args=[]string{} }
 	return args,nil
 }
+
+func (h *Handler) refreshLocalMCPServerTools(w http.ResponseWriter, r *http.Request) {
+	userID,ok:=h.localMCPUser(w,r)
+	if !ok { return }
+	var target localmcp.Target
+	var hostID,command,workingDirectory,envCiphertext,argsCiphertext string
+	var enabled bool
+	err:=h.db.QueryRowContext(r.Context(),`SELECT target,COALESCE(host_id::text,''),command,args_ciphertext,working_directory,environment_ciphertext,enabled FROM local_mcp_servers WHERE id=$1 AND owner_user_id=$2`,r.PathValue("id"),userID).Scan(&target,&hostID,&command,&argsCiphertext,&workingDirectory,&envCiphertext,&enabled)
+	if errors.Is(err,sql.ErrNoRows) { writeError(w,404,"local MCP server not found"); return }
+	if err!=nil { writeError(w,500,"could not load local MCP server"); return }
+	if target!=localmcp.TargetDevice { writeError(w,503,"terminal-host local MCP runtime is not provisioned"); return }
+	if !enabled { writeError(w,409,"local MCP server is disabled"); return }
+	var connectionType string
+	var online bool
+	if err:=h.db.QueryRowContext(r.Context(),`SELECT connection_type,COALESCE(agent_last_seen_at>now()-interval '90 seconds',false) FROM hosts WHERE id=$1 AND user_id=$2`,hostID,userID).Scan(&connectionType,&online); err!=nil || !online || (connectionType!="hybrid" && connectionType!="agent") {
+		writeError(w,409,"local MCP device Agent is offline or not enrolled"); return
+	}
+	output,err:=h.runAgentTask(r.Context(),hostID,userID,"local_mcp_discover",map[string]any{"command":command,"args_ciphertext":argsCiphertext,"working_directory":workingDirectory,"environment_ciphertext":envCiphertext},30*time.Second)
+	if err!=nil { writeError(w,502,"could not discover local MCP tools: "+err.Error()); return }
+	var discovered struct { Tools []struct { Name string `json:"name"`; Description string `json:"description"`; InputSchema json.RawMessage `json:"inputSchema"` } `json:"tools"` }
+	if err:=json.Unmarshal([]byte(output),&discovered); err!=nil { writeError(w,502,"Agent returned an invalid local MCP tools catalog"); return }
+	if len(discovered.Tools)>100 { writeError(w,502,"local MCP server exposed more than 100 tools"); return }
+	for _,tool:=range discovered.Tools {
+		if strings.TrimSpace(tool.Name)=="" || len(tool.Name)>256 || len(tool.Description)>4096 || len(tool.InputSchema)>64<<10 { writeError(w,502,"local MCP tool metadata exceeds allowed limits"); return }
+		var schema any
+		if len(tool.InputSchema)==0 { schema=map[string]any{"type":"object"} } else if err:=json.Unmarshal(tool.InputSchema,&schema); err!=nil { writeError(w,502,"local MCP tool schema is invalid"); return }
+		schemaJSON,_:=json.Marshal(schema)
+		if _,err:=h.db.ExecContext(r.Context(),`INSERT INTO local_mcp_server_tools(server_id,tool_name,tool_description,input_schema,enabled,discovered_at) VALUES($1,$2,$3,$4::jsonb,FALSE,now()) ON CONFLICT(server_id,tool_name) DO UPDATE SET tool_description=EXCLUDED.tool_description,input_schema=EXCLUDED.input_schema,discovered_at=now()`,r.PathValue("id"),tool.Name,tool.Description,string(schemaJSON)); err!=nil { writeError(w,500,"could not save discovered MCP tools"); return }
+	}
+	metadata,_:=json.Marshal(map[string]any{"discovered_count":len(discovered.Tools)})
+	_,_=h.db.ExecContext(r.Context(),`INSERT INTO audit_events(user_id,actor_type,action,resource_type,resource_id,metadata) VALUES($1,'user','local_mcp_server.tools_refreshed','local_mcp_server',$2,$3::jsonb)`,userID,r.PathValue("id"),string(metadata))
+	writeJSON(w,http.StatusOK,map[string]any{"server_id":r.PathValue("id"),"discovered_count":len(discovered.Tools),"tools_require_owner_allowlist":true})
+}
