@@ -32,6 +32,9 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
+type localMCPServerListInput struct{}
+type localMCPServerToolsInput struct { ServerID string `json:"server_id" jsonschema:"ID returned by local_mcp_servers_list"` }
+
 type composePreviewProjectInput struct{ Project string }
 type composePreviewRenderInput struct {
 	Project string
@@ -3619,6 +3622,52 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		}
 		audit(ctx, "terminal_tunnel_close", hostID, map[string]any{"session_id": in.SessionID, "tunnel_id": in.TunnelID})
 		return nil, map[string]string{"status": "closed"}, nil
+	})
+
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "local_mcp_servers_list", Title: "List local MCP servers", Description: "List owner-configured local MCP server definitions and their server-confirmed runtime states. Does not reveal environment variables or encrypted credentials.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, _ localMCPServerListInput) (*mcp.CallToolResult, []localMCPServerResponse, error) {
+		if err := require("read"); err != nil { return nil, nil, err }
+		rows, err := h.db.QueryContext(ctx, `SELECT s.id::text,s.name,s.description,s.target,COALESCE(s.host_id::text,''),s.command,s.args,s.working_directory,s.enabled,s.approval_required,COALESCE(rt.state,'stopped'),rt.last_seen_at,s.created_at,s.updated_at
+			FROM local_mcp_servers s LEFT JOIN local_mcp_server_runtime rt ON rt.server_id=s.id
+			WHERE s.owner_user_id=$1 ORDER BY s.name LIMIT 200`, auth.userID)
+		if err != nil { return nil, nil, err }
+		defer rows.Close()
+		out := make([]localMCPServerResponse, 0)
+		for rows.Next() {
+			var item localMCPServerResponse
+			var args []byte
+			if err := rows.Scan(&item.ID,&item.Name,&item.Description,&item.Target,&item.HostID,&item.Command,&args,&item.WorkingDirectory,&item.Enabled,&item.ApprovalRequired,&item.State,&item.LastSeenAt,&item.CreatedAt,&item.UpdatedAt); err != nil { return nil,nil,err }
+			if item.Target == localmcp.TargetDevice && !mcpTokenHostAllowed(ctx,h.db,auth,item.HostID) { continue }
+			if err := json.Unmarshal(args,&item.Args); err != nil { return nil,nil,err }
+			if item.Args == nil { item.Args = []string{} }
+			out = append(out,item)
+		}
+		if err := rows.Err(); err != nil { return nil,nil,err }
+		audit(ctx,"local_mcp_servers_list","",map[string]any{"server_count":len(out)})
+		return nil,out,nil
+	})
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "local_mcp_server_tools_list", Title: "List local MCP server tools", Description: "List only enabled tools discovered from an owned and enabled local MCP server. Tool invocation is not enabled until its runtime bridge is online.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in localMCPServerToolsInput) (*mcp.CallToolResult, []map[string]any, error) {
+		if err := require("read"); err != nil { return nil,nil,err }
+		var target localmcp.Target
+		var hostID string
+		var enabled bool
+		if err := h.db.QueryRowContext(ctx,`SELECT target,COALESCE(host_id::text,''),enabled FROM local_mcp_servers WHERE id=$1 AND owner_user_id=$2`,in.ServerID,auth.userID).Scan(&target,&hostID,&enabled); err != nil { return nil,nil,errors.New("local MCP server not found") }
+		if target == localmcp.TargetDevice && !mcpTokenHostAllowed(ctx,h.db,auth,hostID) { return nil,nil,errors.New("MCP token is not allowed to access this device") }
+		if !enabled { return nil,nil,errors.New("local MCP server is disabled") }
+		rows, err := h.db.QueryContext(ctx,`SELECT tool_name,tool_description,input_schema FROM local_mcp_server_tools WHERE server_id=$1 AND enabled=TRUE ORDER BY tool_name LIMIT 100`,in.ServerID)
+		if err != nil { return nil,nil,err }
+		defer rows.Close()
+		out := make([]map[string]any,0)
+		for rows.Next() {
+			var name, description string
+			var schema []byte
+			if err := rows.Scan(&name,&description,&schema); err != nil { return nil,nil,err }
+			var parsed any
+			if err := json.Unmarshal(schema,&parsed); err != nil { return nil,nil,err }
+			out = append(out,map[string]any{"name":"local_mcp."+in.ServerID+"."+name,"tool_name":name,"description":description,"input_schema":parsed})
+		}
+		if err := rows.Err(); err != nil { return nil,nil,err }
+		audit(ctx,"local_mcp_server_tools_list","",map[string]any{"server_id":in.ServerID,"tool_count":len(out)})
+		return nil,out,nil
 	})
 	return server
 }
