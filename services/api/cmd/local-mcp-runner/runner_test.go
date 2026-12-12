@@ -3,6 +3,8 @@ package main
 import (
 	"errors"
 	"path/filepath"
+	"net"
+	"os"
 	"testing"
 )
 
@@ -63,5 +65,24 @@ func TestSocketPathMustBeAbsoluteAndPrivate(t *testing.T) {
 	}
 	if !errors.Is(validateSocketPath("/"), errUnsafeSocketPath) {
 		t.Fatal("filesystem root must be rejected")
+	}
+}
+
+func TestAuthorizePeerChecksKernelCredentials(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "peer.sock")
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name:socket, Net:"unix"})
+	if err != nil { t.Fatal(err) }
+	defer listener.Close()
+	client, err := net.DialUnix("unix", nil, &net.UnixAddr{Name:socket, Net:"unix"})
+	if err != nil { t.Fatal(err) }
+	defer client.Close()
+	server, err := listener.AcceptUnix()
+	if err != nil { t.Fatal(err) }
+	defer server.Close()
+	if err := authorizePeer(server, uint(os.Getuid())); err != nil {
+		t.Fatalf("current process peer should be authorized: %v", err)
+	}
+	if err := authorizePeer(server, uint(os.Getuid()+1)); err == nil {
+		t.Fatal("peer with a different UID must be rejected")
 	}
 }
