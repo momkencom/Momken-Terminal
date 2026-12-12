@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { RefreshCw, Plus, Trash2, Server, ShieldCheck, Wrench } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -58,7 +58,7 @@ export function LocalMCPManager({ locale }: Props) {
 
   useEffect(() => { void refresh(); }, [refresh]);
 
-  async function createServer(event: React.FormEvent<HTMLFormElement>) {
+  async function createServer(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSaving(true);
     try {
@@ -111,7 +111,8 @@ export function LocalMCPManager({ locale }: Props) {
   async function loadTools(id: string) {
     const response = await fetch(`/api/v1/mcp/local-servers/${id}/tools`, { cache: "no-store" });
     if (!response.ok) throw new Error("Could not load tools");
-    setTools((current) => ({ ...current, [id]: await response.json() as LocalTool[] }));
+    const items = await response.json() as LocalTool[];
+    setTools((current) => ({ ...current, [id]: items }));
   }
 
   async function toggleTool(serverID: string, tool: LocalTool) {
@@ -207,7 +208,7 @@ export function LocalMCPManager({ locale }: Props) {
                   <div className="flex flex-wrap gap-2">
                     {server.target === "device" && <Button size="sm" variant="outline" disabled={busyID === server.id} onClick={() => void toggleServer(server)}>{server.enabled ? (ar ? "تعطيل" : "Disable") : (ar ? "تفعيل" : "Enable")}</Button>}
                     <Button size="sm" variant="outline" disabled={!server.enabled || busyID === server.id} onClick={() => void refreshTools(server)}><Wrench className="me-1 size-3.5" />{ar ? "اكتشاف الأدوات" : "Discover tools"}</Button>
-                    <Button size="icon" size-sm="icon" variant="ghost" disabled={busyID === server.id} onClick={() => void deleteServer(server)} aria-label={ar ? "حذف" : "Delete"}><Trash2 className="size-4" /></Button>
+                    <Button size="icon" variant="ghost" disabled={busyID === server.id} onClick={() => void deleteServer(server)} aria-label={ar ? "حذف" : "Delete"}><Trash2 className="size-4" /></Button>
                   </div>
                 </div>
                 {tools[server.id] && <div className="space-y-2 border-t pt-3">
