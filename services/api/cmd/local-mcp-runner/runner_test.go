@@ -16,10 +16,10 @@ func TestValidateRequestRejectsShellAndUnapprovedExecutables(t *testing.T) {
 		req  runnerRequest
 	}{
 		{name: "shell", req: runnerRequest{ID:"case", Command: "/bin/sh", Operation: "tools/list"}},
-		{name: "outside root", req: runnerRequest{Command: "/usr/bin/python3", Operation: "tools/list"}},
-		{name: "relative", req: runnerRequest{Command: "server", Operation: "tools/list"}},
-		{name: "unclean", req: runnerRequest{Command: "/usr/local/lib/momken-mcp/../evil", Operation: "tools/list"}},
-		{name: "invalid operation", req: runnerRequest{Command: "/usr/local/lib/momken-mcp/server", Operation: "initialize"}},
+		{name: "outside root", req: runnerRequest{ID:"case", Command: "/usr/bin/python3", Operation: "tools/list"}},
+		{name: "relative", req: runnerRequest{ID:"case", Command: "server", Operation: "tools/list"}},
+		{name: "unclean", req: runnerRequest{ID:"case", Command: "/usr/local/lib/momken-mcp/../evil", Operation: "tools/list"}},
+		{name: "invalid operation", req: runnerRequest{ID:"case", Command: "/usr/local/lib/momken-mcp/server", Operation: "initialize"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
