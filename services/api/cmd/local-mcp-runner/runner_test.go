@@ -32,6 +32,7 @@ func TestValidateRequestRejectsShellAndUnapprovedExecutables(t *testing.T) {
 
 func TestValidateRequestAllowsOnlyBoundedStdioOperations(t *testing.T) {
 	req := runnerRequest{
+		ID: "valid",
 		Command: "/usr/local/lib/momken-mcp/server",
 		WorkingDirectory: "/var/lib/momken-mcp",
 		Args: []string{"--stdio"},
