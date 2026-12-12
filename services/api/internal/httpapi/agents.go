@@ -181,6 +181,7 @@ func (h *Handler) agentNext(w http.ResponseWriter, r *http.Request) {
 	if item.TaskKind == "local_mcp_discover" || item.TaskKind == "local_mcp_call" {
 		var payload struct {
 			EnvironmentCiphertext string `json:"environment_ciphertext"`
+			ArgsCiphertext string `json:"args_ciphertext"`
 		}
 		if err := json.Unmarshal(item.Payload, &payload); err != nil {
 			_, _ = h.db.ExecContext(r.Context(), `UPDATE agent_commands SET state='failed',error='Local MCP task payload is invalid',completed_at=now(),payload='{}'::jsonb WHERE id=$1 AND host_id=$2 AND state='running'`, item.ID, hostID)
@@ -201,12 +202,32 @@ func (h *Handler) agentNext(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		clear(plain)
+		argsPlain,argsErr:=secretbox.DecryptBytes(h.encryptionKey,payload.ArgsCiphertext)
+		if argsErr!=nil {
+			clear(environment)
+			_, _ = h.db.ExecContext(r.Context(), `UPDATE agent_commands SET state='failed',error='Local MCP arguments could not be decrypted',completed_at=now(),payload='{}'::jsonb WHERE id=$1 AND host_id=$2 AND state='running'`, item.ID, hostID)
+			writeError(w,http.StatusInternalServerError,"could not prepare local MCP arguments")
+			return
+		}
+		var args []string
+		if err:=json.Unmarshal(argsPlain,&args); err!=nil || len(args)>64 {
+			clear(argsPlain); clear(environment)
+			_, _ = h.db.ExecContext(r.Context(), `UPDATE agent_commands SET state='failed',error='Local MCP arguments payload is invalid',completed_at=now(),payload='{}'::jsonb WHERE id=$1 AND host_id=$2 AND state='running'`, item.ID, hostID)
+			writeError(w,http.StatusInternalServerError,"could not prepare local MCP arguments")
+			return
+		}
+		clear(argsPlain)
+		for _,arg:=range args { if len(arg)>64<<10 || strings.ContainsRune(arg,0) { clear(environment); writeError(w,500,"local MCP arguments exceed limits"); return } }
 		var decoded map[string]any
 		if err := json.Unmarshal(item.Payload, &decoded); err != nil { clear(environment); writeError(w,500,"could not prepare local MCP task"); return }
 		decoded["environment"] = environment
+		decoded["args"] = args
 		delete(decoded,"environment_ciphertext")
+		delete(decoded,"args_ciphertext")
 		item.Payload, _ = json.Marshal(decoded)
 		clear(environment)
+		for i:=range args { args[i] = "" }
+		clear(args)
 	}
 	if item.TaskKind == "job_exec" {
 		job, decryptErr := decryptAgentJobPayload(h.encryptionKey, item.Payload)
