@@ -30,10 +30,10 @@
 - [ ] Test offline, revoked, disabled, unauthorized and oversized-call failures.
 
 ## Phase 5 — Web UI and verification
-- [ ] Add Local MCP Servers management UI under AI Agents / MCP.
-- [ ] Add target/device selectors, write-only secrets, tool allowlist and health states.
+- [x] Add initial Local MCP Servers management UI under MCP access (responsive/RTL verification pending).
+- [x] Add target/device selectors, write-only secrets, tool allowlist controls and runtime availability messaging.
 - [ ] Verify Arabic RTL, English LTR, mobile and desktop.
-- [ ] Run focused Go tests, full Go tests, web tests, lint, TypeScript and diff checks.
+- [ ] Run focused/full Go tests, web tests, lint and TypeScript (GitHub Actions is running on the draft PR).
 - [ ] Open a draft PR; do not deploy production.
 
 ## Acceptance criteria
