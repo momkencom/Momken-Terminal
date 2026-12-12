@@ -309,7 +309,7 @@ func (h *Handler) webSessionGuard(next http.Handler) http.Handler {
 }
 func (h *Handler) oauthMetadata(w http.ResponseWriter, r *http.Request) {
 	origin := h.publicOrigin(r)
-	writeJSON(w, 200, map[string]any{"issuer": origin, "authorization_endpoint": origin + "/oauth/authorize", "token_endpoint": origin + "/oauth/token", "registration_endpoint": origin + "/oauth/register", "response_types_supported": []string{"code"}, "grant_types_supported": []string{"authorization_code", "refresh_token"}, "code_challenge_methods_supported": []string{"S256"}, "token_endpoint_auth_methods_supported": []string{"none"}, "client_id_metadata_document_supported": true, "scopes_supported": []string{"read", "write", "exec", "offline_access"}, "resource_parameter_supported": true})
+	writeJSON(w, 200, map[string]any{"issuer": origin, "authorization_endpoint": origin + "/oauth/authorize", "token_endpoint": origin + "/oauth/token", "registration_endpoint": origin + "/oauth/register", "response_types_supported": []string{"code"}, "grant_types_supported": []string{"authorization_code", "refresh_token"}, "code_challenge_methods_supported": []string{"S256"}, "token_endpoint_auth_methods_supported": []string{"none"}, "scopes_supported": []string{"read", "write", "exec", "offline_access"}, "resource_parameter_supported": true})
 }
 func (h *Handler) oauthResourceMetadata(w http.ResponseWriter, r *http.Request) {
 	origin := h.publicOrigin(r)
@@ -420,10 +420,6 @@ func (h *Handler) oauthAuthorize(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 403, "authorization denied")
 		return
 	}
-	if err := h.ensureChatGPTCIMDClient(r.Context(), clientID); err != nil {
-		writeError(w, 500, "could not resolve OAuth client")
-		return
-	}
 	var userID string
 	var urisJSON string
 	err := h.db.QueryRowContext(r.Context(), `SELECT array_to_json(c.redirect_uris)::text,u.id::text FROM oauth_clients c CROSS JOIN users u WHERE c.client_id=$1 AND u.id=(SELECT user_id FROM web_sessions WHERE id_hash=$2 AND expires_at>now())`, clientID, func() []byte {
@@ -489,10 +485,6 @@ func (h *Handler) renderOAuthConsent(w http.ResponseWriter, r *http.Request) {
 	}
 	if q.Get("response_type") != "code" || q.Get("code_challenge_method") != "S256" || !validOAuthRedirect(redirectURI) || challenge == "" {
 		writeError(w, 400, "OAuth authorization code with PKCE S256 is required")
-		return
-	}
-	if err := h.ensureChatGPTCIMDClient(r.Context(), clientID); err != nil {
-		writeError(w, 500, "could not resolve OAuth client")
 		return
 	}
 	var name string
