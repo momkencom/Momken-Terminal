@@ -20,6 +20,7 @@ import {
 import { useTheme } from "next-themes";
 import { toast } from "sonner";
 import { MCPTokenManager } from "@/components/mcp-token-manager";
+import { LocalMCPManager } from "@/components/local-mcp-manager";
 import { OAuthConnectionsManager } from "@/components/oauth-connections-manager";
 import { EmailDeliverySettings } from "@/components/email-delivery-settings";
 import { AgentManager } from "@/components/agent-manager";
@@ -993,7 +994,10 @@ export default function Home() {
               onAddSSHDevice={() => { setSection("hosts"); setShowAddHost(true); }}
             />
             ) : section === "agents" ? (
-              <MCPTokenManager locale={locale} />
+              <div className="space-y-6">
+                <MCPTokenManager locale={locale} />
+                <LocalMCPManager locale={locale} />
+              </div>
             ) : section === "secrets" || section === "environment" ? (
               <SecretsManager locale={locale} view={section} />
             ) : section === "settings" ? (
