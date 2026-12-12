@@ -254,14 +254,20 @@ func (h *Handler) refreshLocalMCPServerTools(w http.ResponseWriter, r *http.Requ
 	err:=h.db.QueryRowContext(r.Context(),`SELECT target,COALESCE(host_id::text,''),command,args_ciphertext,working_directory,environment_ciphertext,enabled FROM local_mcp_servers WHERE id=$1 AND owner_user_id=$2`,r.PathValue("id"),userID).Scan(&target,&hostID,&command,&argsCiphertext,&workingDirectory,&envCiphertext,&enabled)
 	if errors.Is(err,sql.ErrNoRows) { writeError(w,404,"local MCP server not found"); return }
 	if err!=nil { writeError(w,500,"could not load local MCP server"); return }
-	if target!=localmcp.TargetDevice { writeError(w,503,"terminal-host local MCP runtime is not provisioned"); return }
 	if !enabled { writeError(w,409,"local MCP server is disabled"); return }
-	var connectionType string
-	var online bool
-	if err:=h.db.QueryRowContext(r.Context(),`SELECT connection_type,COALESCE(agent_last_seen_at>now()-interval '90 seconds',false) FROM hosts WHERE id=$1 AND user_id=$2`,hostID,userID).Scan(&connectionType,&online); err!=nil || !online || (connectionType!="hybrid" && connectionType!="agent") {
-		writeError(w,409,"local MCP device Agent is offline or not enrolled"); return
+	var output string
+	if target == localmcp.TargetDevice {
+		var connectionType string
+		var online bool
+		if err:=h.db.QueryRowContext(r.Context(),`SELECT connection_type,COALESCE(agent_last_seen_at>now()-interval '90 seconds',false) FROM hosts WHERE id=$1 AND user_id=$2`,hostID,userID).Scan(&connectionType,&online); err!=nil || !online || (connectionType!="hybrid" && connectionType!="agent") {
+			writeError(w,409,"local MCP device Agent is offline or not enrolled"); return
+		}
+		output,err=h.runAgentTask(r.Context(),hostID,userID,"local_mcp_discover",map[string]any{"command":command,"args_ciphertext":argsCiphertext,"working_directory":workingDirectory,"environment_ciphertext":envCiphertext},30*time.Second)
+	} else if target == localmcp.TargetTerminalHost {
+		output,err=h.runTerminalHostLocalMCP(r.Context(),r.PathValue("id"),command,argsCiphertext,workingDirectory,envCiphertext,"tools/list","",nil)
+	} else {
+		writeError(w,400,"unsupported local MCP target"); return
 	}
-	output,err:=h.runAgentTask(r.Context(),hostID,userID,"local_mcp_discover",map[string]any{"command":command,"args_ciphertext":argsCiphertext,"working_directory":workingDirectory,"environment_ciphertext":envCiphertext},30*time.Second)
 	if err!=nil { writeError(w,502,"could not discover local MCP tools: "+err.Error()); return }
 	var discovered struct { Tools []struct { Name string `json:"name"`; Description string `json:"description"`; InputSchema json.RawMessage `json:"inputSchema"` } `json:"tools"` }
 	if err:=json.Unmarshal([]byte(output),&discovered); err!=nil { writeError(w,502,"Agent returned an invalid local MCP tools catalog"); return }
