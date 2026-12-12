@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -49,7 +50,7 @@ func TestLocalMCPCallUsesStdioWithoutShell(t *testing.T) {
 		ToolName: "echo",
 		Arguments: map[string]any{"message":"hello"},
 	}
-	got := executeLocalMCPTask(command{ID:"test-local-mcp",TimeoutSeconds:5},payload)
+	got := executeLocalMCPTask(context.Background(),command{ID:"test-local-mcp",TimeoutSeconds:5},payload)
 	if got.ExitCode != 0 { t.Fatalf("local MCP call failed: %s",got.Error) }
 	var response map[string]any
 	if err := json.Unmarshal([]byte(got.Output),&response); err != nil { t.Fatalf("invalid response JSON: %v",err) }
