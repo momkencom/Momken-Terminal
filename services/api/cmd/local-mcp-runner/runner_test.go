@@ -87,3 +87,12 @@ func TestAuthorizePeerChecksKernelCredentials(t *testing.T) {
 		t.Fatal("peer with a different UID must be rejected")
 	}
 }
+
+func TestRunnerAcceptsOnlyELFBinariesNotExecutableScripts(t *testing.T) {
+	script := filepath.Join(t.TempDir(), "server")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho unsafe\n"), 0700); err != nil { t.Fatal(err) }
+	if isELFExecutable(script) { t.Fatal("executable scripts must not be accepted") }
+	binary := filepath.Join(t.TempDir(), "server.elf")
+	if err := os.WriteFile(binary, []byte{0x7f,'E','L','F',0,0,0,0}, 0700); err != nil { t.Fatal(err) }
+	if !isELFExecutable(binary) { t.Fatal("ELF executable should be accepted") }
+}
