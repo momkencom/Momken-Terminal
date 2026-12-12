@@ -24,7 +24,7 @@ setup: ## Create or safely complete a development or production environment file
 	test -f "$$template" || { echo "Missing environment template: $$template" >&2; exit 1; }; \
 	command -v openssl >/dev/null || { echo "OpenSSL is required to generate secrets." >&2; exit 1; }; \
 	if [[ ! -e "$$target" ]]; then cp "$$template" "$$target"; echo "Created $$target from template."; else echo "Updating missing or invalid secrets in existing $$target; other settings are preserved."; fi; \
-	set_value() { key="$$1"; value="$$2"; if grep -q "^$${key}=" "$$target"; then sed -i "s|^$${key}=.*|$${key}=$${value}|" "$$target"; else printf '%s=%s\\n' "$$key" "$$value" >> "$$target"; fi; }; \
+	set_value() { key="$$1"; value="$$2"; if grep -q "^$${key}=" "$$target"; then sed -i "s|^$${key}=.*|$${key}=$${value}|" "$$target"; else printf '%s=%s\n' "$$key" "$$value" >> "$$target"; fi; }; \
 	get_value() { sed -n "s/^$${1}=//p" "$$target" | head -n1; }; \
 	pg_user="$$(get_value POSTGRES_USER)"; pg_db="$$(get_value POSTGRES_DB)"; \
 	[[ -n "$$pg_user" ]] || { pg_user=momken_terminal; set_value POSTGRES_USER "$$pg_user"; }; [[ -n "$$pg_db" ]] || { pg_db=momken_terminal; set_value POSTGRES_DB "$$pg_db"; }; \
