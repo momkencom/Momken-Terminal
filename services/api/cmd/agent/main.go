@@ -22,6 +22,7 @@ import (
 
 	"github.com/creack/pty"
 	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/agentfs"
+	privilegedclient "github.com/dawoodalbarakani/momken-terminal/services/api/internal/privileged/client"
 )
 
 const version = "0.2.0"
@@ -29,9 +30,10 @@ const version = "0.2.0"
 var activeAgentTerminals sync.Map
 
 type config struct {
-	ServerURL   string `json:"server_url"`
-	DeviceID    string `json:"device_id"`
-	DeviceToken string `json:"device_token"`
+	ServerURL              string `json:"server_url"`
+	DeviceID               string `json:"device_id"`
+	DeviceToken            string `json:"device_token"`
+	PrivilegedBrokerSocket string `json:"privileged_broker_socket,omitempty"`
 }
 type enrollmentResponse struct {
 	DeviceID     string `json:"device_id"`
@@ -241,16 +243,24 @@ func executeWithEnvironmentContext(parent context.Context, c command, commandTex
 		return out
 	}
 	seconds := c.TimeoutSeconds
-	if seconds < 1 { seconds = 15 }
-	if seconds > 60 { seconds = 60 }
+	if seconds < 1 {
+		seconds = 15
+	}
+	if seconds > 60 {
+		seconds = 60
+	}
 	ctx, cancel := context.WithTimeout(parent, time.Duration(seconds)*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "/bin/sh", "-lc", commandText)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
-		if cmd.Process == nil { return nil }
+		if cmd.Process == nil {
+			return nil
+		}
 		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		if errors.Is(err, syscall.ESRCH) { return nil }
+		if errors.Is(err, syscall.ESRCH) {
+			return nil
+		}
 		return err
 	}
 	cmd.WaitDelay = time.Second
@@ -292,10 +302,14 @@ func mergeEnvironment(base []string, extra map[string]string) []string {
 	merged := make([]string, 0, len(base)+len(extra))
 	for _, entry := range base {
 		name, _, ok := strings.Cut(entry, "=")
-		if _, replaced := extra[name]; ok && replaced { continue }
+		if _, replaced := extra[name]; ok && replaced {
+			continue
+		}
 		merged = append(merged, entry)
 	}
-	for name, value := range extra { merged = append(merged, name+"="+value) }
+	for name, value := range extra {
+		merged = append(merged, name+"="+value)
+	}
 	return merged
 }
 
@@ -311,6 +325,39 @@ func (l *limitedWriter) Write(p []byte) (int, error) {
 	n, err := l.w.Write(p)
 	l.n -= n
 	return len(p), err
+}
+
+func executePrivilegedTask(parent context.Context, cfg config, c command) result {
+	out := result{ID: c.ID, ExitCode: -1}
+	if runtime.GOOS != "linux" {
+		out.Error = "privileged broker operations are supported on Linux only"
+		return out
+	}
+	if strings.TrimSpace(cfg.PrivilegedBrokerSocket) == "" {
+		out.Error = "privileged broker socket is not configured"
+		return out
+	}
+	var payload struct {
+		Envelope []byte `json:"envelope"`
+	}
+	if err := json.Unmarshal(c.Payload, &payload); err != nil || len(payload.Envelope) == 0 {
+		out.Error = "invalid privileged operation envelope"
+		return out
+	}
+	seconds := c.TimeoutSeconds
+	if seconds < 1 || seconds > 25 {
+		seconds = 25
+	}
+	ctx, cancel := context.WithTimeout(parent, time.Duration(seconds)*time.Second)
+	defer cancel()
+	output, err := privilegedclient.Execute(ctx, cfg.PrivilegedBrokerSocket, payload.Envelope)
+	if err != nil {
+		out.Error = err.Error()
+		return out
+	}
+	out.ExitCode = 0
+	out.Output = string(output)
+	return out
 }
 
 type fsPayload struct {
@@ -341,8 +388,12 @@ func executeAgentJob(cfg config, c command) result {
 			case <-ticker.C:
 				endpoint := strings.TrimRight(cfg.ServerURL, "/") + "/agent/v1/tasks/" + url.PathEscape(c.ID)
 				resp, err := request(http.MethodGet, endpoint, cfg.DeviceToken, nil)
-				if err != nil { continue }
-				var status struct { Cancelled bool `json:"cancelled"` }
+				if err != nil {
+					continue
+				}
+				var status struct {
+					Cancelled bool `json:"cancelled"`
+				}
 				if resp.StatusCode == http.StatusOK {
 					_ = json.NewDecoder(resp.Body).Decode(&status)
 				}
@@ -368,17 +419,22 @@ func executeTaskContext(ctx context.Context, cfg config, c command) result {
 	if c.Kind == "" || c.Kind == "exec" {
 		return execute(c)
 	}
+	if c.Kind == "privileged_operation" {
+		return executePrivilegedTask(ctx, cfg, c)
+	}
 	if c.Kind == "job_exec" {
 		var payload struct {
-			Command string `json:"command"`
+			Command     string            `json:"command"`
 			Environment map[string]string `json:"environment"`
 		}
 		if err := json.Unmarshal(c.Payload, &payload); err != nil || len(payload.Environment) > 64 {
-			return result{ID:c.ID, ExitCode:-1, Error:"invalid Agent job payload"}
+			return result{ID: c.ID, ExitCode: -1, Error: "invalid Agent job payload"}
 		}
 		defer clear(payload.Environment)
 		out := executeWithEnvironmentContext(ctx, c, payload.Command, payload.Environment)
-		if out.ExitCode != 0 && out.Error == "" { out.Error = fmt.Sprintf("command exited with status %d", out.ExitCode) }
+		if out.ExitCode != 0 && out.Error == "" {
+			out.Error = fmt.Sprintf("command exited with status %d", out.ExitCode)
+		}
 		return out
 	}
 	out := result{ID: c.ID, ExitCode: 0}
