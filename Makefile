@@ -17,29 +17,23 @@ POLL_INTERVAL ?= 2
 help: ## Show available production commands
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_.-]+:.*## / {printf "  %-18s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
-setup: ## Generate a private development or production environment file (ENV=development|production)
+setup: ## Create or safely complete a development or production environment file (ENV=development|production)
 	@set -Eeuo pipefail; \
 	mode="$(ENV)"; \
-	case "$mode" in development) template="$(ROOT_DIR)/.env.example"; target="$(ROOT_DIR)/.env"; db_host="127.0.0.1:5433"; origin="http://127.0.0.1:3000";; \
-	production) template="$(ROOT_DIR)/.env.production.example"; target="$(ROOT_DIR)/.env.production"; db_host="db:5432"; origin="https://terminal.momken.com";; \
-	*) echo "Usage: make setup ENV=development|production" >&2; exit 2;; esac; \
-	test -f "$template" || { echo "Missing environment template: $template" >&2; exit 1; }; \
-	if [[ -e "$target" ]]; then echo "Refusing to overwrite existing $target; back it up or edit it manually." >&2; exit 1; fi; \
+	case "$$mode" in development) template="$(ROOT_DIR)/.env.example"; target="$(ROOT_DIR)/.env"; db_host="127.0.0.1:5433";; production) template="$(ROOT_DIR)/.env.production.example"; target="$(ROOT_DIR)/.env.production"; db_host="db:5432";; *) echo "Usage: make setup ENV=development|production" >&2; exit 2;; esac; \
+	test -f "$$template" || { echo "Missing environment template: $$template" >&2; exit 1; }; \
 	command -v openssl >/dev/null || { echo "OpenSSL is required to generate secrets." >&2; exit 1; }; \
-	cp "$template" "$target"; \
-	set_value() { key="$1"; value="$2"; if grep -q "^${key}=" "$target"; then sed -i "s|^${key}=.*|${key}=${value}|" "$target"; else printf '%s=%s\n' "$key" "$value" >> "$target"; fi; }; \
-	pg_user="$(sed -n 's/^POSTGRES_USER=//p' "$target" | head -n1)"; pg_db="$(sed -n 's/^POSTGRES_DB=//p' "$target" | head -n1)"; \
-	pg_password="$(openssl rand -hex 32)"; \
-	set_value POSTGRES_PASSWORD "$pg_password"; \
-	set_value DATABASE_URL "postgres://${pg_user}:${pg_password}@${db_host}/${pg_db}?sslmode=disable"; \
-	set_value CREDENTIAL_ENCRYPTION_KEY "$(openssl rand -hex 32)"; \
-	set_value MCP_ADMIN_KEY "$(openssl rand -hex 32)"; \
-	set_value LOCAL_ADMIN_PASSWORD "$(openssl rand -hex 32)"; \
-	if [[ "$mode" == production ]]; then set_value MCP_PUBLIC_ORIGIN "$origin"; fi; \
-	chmod 600 "$target"; \
-	echo "Created $target with unique random secrets (mode 600)."; \
-	echo "Review non-secret settings such as MCP_PUBLIC_ORIGIN, LOCAL_USER_EMAIL and SSH_KNOWN_HOSTS before starting services."
-
+	if [[ ! -e "$$target" ]]; then cp "$$template" "$$target"; echo "Created $$target from template."; else echo "Updating missing or invalid secrets in existing $$target; other settings are preserved."; fi; \
+	set_value() { key="$$1"; value="$$2"; if grep -q "^$${key}=" "$$target"; then sed -i "s|^$${key}=.*|$${key}=$${value}|" "$$target"; else printf '%s=%s\\n' "$$key" "$$value" >> "$$target"; fi; }; \
+	get_value() { sed -n "s/^$${1}=//p" "$$target" | head -n1; }; \
+	pg_user="$$(get_value POSTGRES_USER)"; pg_db="$$(get_value POSTGRES_DB)"; \
+	[[ -n "$$pg_user" ]] || { pg_user=momken_terminal; set_value POSTGRES_USER "$$pg_user"; }; [[ -n "$$pg_db" ]] || { pg_db=momken_terminal; set_value POSTGRES_DB "$$pg_db"; }; \
+	pg_password="$$(get_value POSTGRES_PASSWORD)"; if [[ "$${#pg_password}" -lt 20 || "$$pg_password" == replace-* ]]; then pg_password="$$(openssl rand -hex 32)"; set_value POSTGRES_PASSWORD "$$pg_password"; fi; \
+	for key in CREDENTIAL_ENCRYPTION_KEY MCP_ADMIN_KEY; do value="$$(get_value "$$key")"; if [[ ! "$$value" =~ ^[0-9a-fA-F]{64}$$ ]]; then set_value "$$key" "$$(openssl rand -hex 32)"; fi; done; \
+	admin_password="$$(get_value LOCAL_ADMIN_PASSWORD)"; if [[ "$${#admin_password}" -lt 16 || "$$admin_password" == replace-* ]]; then set_value LOCAL_ADMIN_PASSWORD "$$(openssl rand -hex 32)"; fi; \
+	set_value DATABASE_URL "postgres://$${pg_user}:$${pg_password}@$${db_host}/$${pg_db}?sslmode=disable"; \
+	chmod 600 "$$target"; \
+	echo "Environment ready: $$target (permissions 0600)."; echo "Review MCP_PUBLIC_ORIGIN, LOCAL_USER_EMAIL and SSH_KNOWN_HOSTS before starting services."
 check-docker: ## Verify Docker Engine and Compose are available
 	@command -v docker >/dev/null || { echo "Docker is required" >&2; exit 1; }
 	@docker info >/dev/null
