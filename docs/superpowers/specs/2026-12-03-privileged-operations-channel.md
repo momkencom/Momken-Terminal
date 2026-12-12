@@ -34,6 +34,17 @@ Install a small, root-owned helper (momken-terminal-privd or equivalent) with:
 
 Prefer a root-owned helper/broker over broad sudo NOPASSWD: ALL. If sudo is the transport, sudoers may authorize only the exact fixed helper executable with no wildcard command arguments. The helper itself must enforce the operation schema and authorization envelope.
 
+### 3.1 Outbound Agent transport constraint
+
+The outbound Agent may run under Linux `no_new_privileges`. Do not solve privileged execution by adding `sudo`, setuid wrappers, or changing this service hardening. Use a root-owned local Unix-socket broker that accepts only signed envelopes:
+
+- No TCP listener; one bounded envelope and one structured response per connection.
+- Restrictive socket ownership/mode plus Linux `SO_PEERCRED` verification against the exact non-root Agent UID.
+- Reuse the signed-envelope helper verifier and fixed operation registry; never accept a shell command, executable, or request-selected path.
+- Bound concurrency, frame sizes and I/O deadlines; fail closed on malformed or unauthorized peers.
+- Agent forwards opaque envelopes only and never holds the control-plane private signing key.
+
+
 ## 4. Authorization envelope
 
 Every privileged request must be signed by the control plane and bound to:

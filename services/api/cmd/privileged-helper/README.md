@@ -1,6 +1,6 @@
 # Momken privileged helper (development implementation)
 
-This command is intentionally a narrow root-owned executor, not a shell or daemon.
+This command is intentionally a narrow root-owned one-shot executor, not a shell.
 It reads one signed JSON envelope from stdin, verifies the pinned Ed25519 control-plane
 key, device/user/device-key/actor identity, policy version, expiry, operation schema,
 nonce and one-use approval identifier, then performs only a fixed operation.
@@ -13,8 +13,11 @@ Supported operations:
 - `agent.config.update`: atomically update only `server_url` or `api_url` in the configured
   agent JSON file, then restart the same fixed agent unit.
 
-There is no shell, command argument passthrough, listener, network client, dynamic unit
-name, or arbitrary file path in the request. The helper config pins all identities, key,
+There is no shell, command argument passthrough, network client, dynamic unit
+name, or arbitrary file path in the request. For persistent local Agent transport, use
+`cmd/privileged-broker`; it exposes this same executor over a peer-credential-checked
+Unix socket with bounded length-prefixed framing. The one-shot command itself does not
+open a listener. The helper config pins all identities, key,
 policy version, allowed mutating operations, agent config path and replay-state directory.
 The config must be root-owned with mode 0600. Its parent directories and the replay-state
 path must be root-owned and not writable by group/other. The agent config parent chain must
@@ -29,8 +32,7 @@ pending approval into an approved one.
 
 This is implementation code only. No binary has been installed, no sudoers rule or
 systemd unit has been created, and no production host has been touched. The installer,
-key provisioning/rotation, policy refresh protocol, agent transport integration and
-isolated root-helper execution test remain outstanding. Do not enable this helper until
+key provisioning/rotation, policy refresh protocol, Agent-side socket client, owner-approved task delivery, device proof-of-possession, and isolated root-helper execution test remain outstanding. Do not enable this helper until
 those controls and the DEV-only end-to-end tests are complete.
 
 ## Control-plane envelope issuance (DEV source)
@@ -43,7 +45,7 @@ consumed, and writes an issuance audit event in one database transaction. Repeat
 issuance attempts conflict. `GET /api/v1/hosts/{hostID}/privileged-policy` exposes the
 opaque per-policy `device_key_id` and (when configured) the signing key ID/public key.
 
-The DEV API can be configured with `PRIVILEGED_SIGNING_KEY_ID` and
+The DEV API is configured with `PRIVILEGED_SIGNING_KEY_ID` and
 `PRIVILEGED_SIGNING_PRIVATE_KEY_FILE` (absolute path to a base64-encoded 64-byte Ed25519
 private key in a regular file owned by the API account with mode 0600). The loader opens
 with no-follow semantics and rejects symlinks, wrong ownership, broad permissions and
