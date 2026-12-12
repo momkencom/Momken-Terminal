@@ -98,7 +98,7 @@ func TestRunnerAcceptsOnlyELFBinariesNotExecutableScripts(t *testing.T) {
 }
 
 func TestRunnerConfigRequiresPeerUIDAndSocketGID(t *testing.T) {
-	cfg := runnerConfig{peerUID: 1001, socketGID: 0, concurrency: 4, executableRoots: []string{"/usr/local/lib/momken-mcp"}}
+	cfg := runnerConfig{peerUID: 1001, socketGID: 0, concurrency: 4, executableRoots: []string{"/usr/local/lib/momken-mcp"}, workingRoots: []string{"/var/lib/momken-mcp"}}
 	if err := validateRunnerConfig(cfg); err == nil {
 		t.Fatal("runner must refuse to start without an explicit socket group")
 	}
