@@ -422,6 +422,14 @@ func executeTaskContext(ctx context.Context, cfg config, c command) result {
 	if c.Kind == "privileged_operation" {
 		return executePrivilegedTask(ctx, cfg, c)
 	}
+	if c.Kind == "local_mcp_discover" || c.Kind == "local_mcp_call" {
+		var payload localMCPTaskPayload
+		if err := json.Unmarshal(c.Payload, &payload); err != nil {
+			return result{ID:c.ID, ExitCode:-1, Error:"invalid local MCP task payload"}
+		}
+		if c.Kind == "local_mcp_discover" { payload.Operation = "tools/list" } else { payload.Operation = "tools/call" }
+		return executeLocalMCPTask(c,payload)
+	}
 	if c.Kind == "job_exec" {
 		var payload struct {
 			Command     string            `json:"command"`
