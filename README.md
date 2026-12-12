@@ -222,3 +222,15 @@ Momken Terminal uses individual accounts. New account registration is open by de
 Unknown registration modes fail closed. The public registration status is available at /api/v1/auth/registration; new accounts are created at /api/v1/auth/register and receive a normal secure web session. Passwords must be 12–72 bytes. Google and GitHub sign-in are not part of this release.
 
 SMTP is configured through SMTP_HOST, SMTP_PORT (default 587), SMTP_USERNAME, SMTP_PASSWORD, and SMTP_FROM. SMTP delivery requires STARTTLS; credentials are never returned by the settings API. An authenticated account can inspect non-secret configuration at /api/v1/settings/email and send a test message to its own account email at /api/v1/settings/email/test.
+
+
+## Environment setup
+
+Generate a new environment file and strong random secrets without overwriting an existing file:
+
+- Production: `make setup` (creates `.env.production`).
+- Development: `make setup ENV=development` (creates `.env`).
+
+The setup target uses OpenSSL to generate independent 32-byte random values for the PostgreSQL password, credential-encryption key, MCP admin key, and local admin password. It writes the file with permissions `0600` and refuses to overwrite an existing environment file. Keep these files out of version control and back up the credential-encryption key securely; losing or rotating it can make previously encrypted credentials unreadable.
+
+For production, review `MCP_PUBLIC_ORIGIN`, `LOCAL_USER_EMAIL`, and `SSH_KNOWN_HOSTS` before deployment. Then run `make config` and `make deploy`. Development setup creates `.env` for the local API/PostgreSQL workflow; it does not start services automatically.
