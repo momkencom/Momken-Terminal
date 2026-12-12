@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -237,8 +238,8 @@ func handleConnection(conn net.Conn, cfg runnerConfig) {
 		return
 	}
 	info, err := os.Stat(resolved)
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
-		_ = json.NewEncoder(conn).Encode(runnerResponse{ID:req.ID, Error:"executable is not a regular executable"})
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 || !isELFExecutable(resolved) {
+		_ = json.NewEncoder(conn).Encode(runnerResponse{ID:req.ID, Error:"executable must be a regular ELF binary"})
 		return
 	}
 	req.Command = resolved
@@ -320,4 +321,13 @@ func executeMCP(req runnerRequest) (json.RawMessage, error) {
 	result,err:=read(2)
 	_ = stdin.Close()
 	return result,err
+}
+
+func isELFExecutable(path string) bool {
+	file, err := os.Open(path)
+	if err != nil { return false }
+	defer file.Close()
+	magic := make([]byte, 4)
+	if _, err := io.ReadFull(file, magic); err != nil { return false }
+	return bytes.Equal(magic, []byte{0x7f, 'E', 'L', 'F'})
 }
