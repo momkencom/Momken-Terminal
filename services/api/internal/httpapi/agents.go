@@ -283,6 +283,33 @@ func (h *Handler) agentResult(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, fmt.Sprintf("agent task output exceeds %d MiB", maxOutputBytes>>20))
 		return
 	}
+	if taskKind == "local_mcp_discover" || taskKind == "local_mcp_call" {
+		var protected struct {
+			EnvironmentCiphertext string `json:"environment_ciphertext"`
+			ArgsCiphertext string `json:"args_ciphertext"`
+		}
+		if err:=json.Unmarshal(storedPayload,&protected); err!=nil {
+			writeError(w,500,"could not validate local MCP result"); return
+		}
+		secrets:=map[string]string{}
+		envBytes,err:=secretbox.DecryptBytes(h.encryptionKey,protected.EnvironmentCiphertext)
+		if err!=nil { writeError(w,500,"could not validate local MCP result"); return }
+		var environment map[string]string
+		if err:=json.Unmarshal(envBytes,&environment); err!=nil { clear(envBytes); writeError(w,500,"could not validate local MCP result"); return }
+		clear(envBytes)
+		for key,value:=range environment { secrets[key]=value }
+		clear(environment)
+		argBytes,err:=secretbox.DecryptBytes(h.encryptionKey,protected.ArgsCiphertext)
+		if err!=nil { for k:=range secrets { secrets[k]="" }; clear(secrets); writeError(w,500,"could not validate local MCP result"); return }
+		var args []string
+		if err:=json.Unmarshal(argBytes,&args); err!=nil { clear(argBytes); for k:=range secrets { secrets[k]="" }; clear(secrets); writeError(w,500,"could not validate local MCP result"); return }
+		clear(argBytes)
+		for i,value:=range args { secrets[fmt.Sprintf("argv_%d",i)]=value; args[i]="" }
+		clear(args)
+		in.Output,in.Error=redactAgentJobResult(in.Output,in.Error,secrets)
+		for key:=range secrets { secrets[key]="" }
+		clear(secrets)
+	}
 	if taskKind == "job_exec" {
 		job, decryptErr := decryptAgentJobPayload(h.encryptionKey, storedPayload)
 		if decryptErr != nil {
