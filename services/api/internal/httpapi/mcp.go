@@ -825,7 +825,7 @@ func (h *Handler) listMCPApprovals(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "could not expire stale approval requests")
 		return
 	}
-	rows, err := h.db.QueryContext(r.Context(), `SELECT a.id::text,a.tool,a.status,a.requested_at,a.expires_at,t.name,h.name,encode(a.payload_sha256,'hex'),a.payload_summary FROM mcp_approvals a JOIN mcp_tokens t ON t.id=a.token_id JOIN hosts h ON h.id=a.host_id WHERE a.user_id=$1 AND a.status IN ('pending','approved') AND a.expires_at>now() ORDER BY a.requested_at DESC LIMIT 100`, userID)
+	rows, err := h.db.QueryContext(r.Context(), `SELECT a.id::text,a.tool,a.status,a.requested_at,a.expires_at,t.name,COALESCE(h.name,'Terminal host'),encode(a.payload_sha256,'hex'),a.payload_summary FROM mcp_approvals a JOIN mcp_tokens t ON t.id=a.token_id LEFT JOIN hosts h ON h.id=a.host_id WHERE a.user_id=$1 AND a.status IN ('pending','approved') AND a.expires_at>now() ORDER BY a.requested_at DESC LIMIT 100`, userID)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not list approval requests")
 		return
@@ -3277,7 +3277,7 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		if err := require("read"); err != nil {
 			return nil, nil, err
 		}
-		rows, err := h.db.QueryContext(ctx, `SELECT id::text,tool,host_id::text,status,requested_at,expires_at,payload_summary FROM mcp_approvals WHERE user_id=$1 AND token_id=$2 ORDER BY requested_at DESC LIMIT 50`, auth.userID, auth.tokenID)
+		rows, err := h.db.QueryContext(ctx, `SELECT id::text,tool,COALESCE(host_id::text,''),status,requested_at,expires_at,payload_summary FROM mcp_approvals WHERE user_id=$1 AND token_id=$2 ORDER BY requested_at DESC LIMIT 50`, auth.userID, auth.tokenID)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -3288,7 +3288,7 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 			if err := rows.Scan(&v.ID, &v.Tool, &v.HostID, &v.Status, &v.RequestedAt, &v.ExpiresAt, &v.PayloadSummary); err != nil {
 				return nil, nil, err
 			}
-			if !auth.hostRestrictionsEnabled || mcpHostAllowed(auth.allowedHosts, v.HostID) {
+			if v.HostID == "" || !auth.hostRestrictionsEnabled || mcpHostAllowed(auth.allowedHosts, v.HostID) {
 				out = append(out, v)
 			}
 		}
