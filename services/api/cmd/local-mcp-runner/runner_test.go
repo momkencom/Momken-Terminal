@@ -15,7 +15,7 @@ func TestValidateRequestRejectsShellAndUnapprovedExecutables(t *testing.T) {
 		name string
 		req  runnerRequest
 	}{
-		{name: "shell", req: runnerRequest{Command: "/bin/sh", Operation: "tools/list"}},
+		{name: "shell", req: runnerRequest{ID:"case", Command: "/bin/sh", Operation: "tools/list"}},
 		{name: "outside root", req: runnerRequest{Command: "/usr/bin/python3", Operation: "tools/list"}},
 		{name: "relative", req: runnerRequest{Command: "server", Operation: "tools/list"}},
 		{name: "unclean", req: runnerRequest{Command: "/usr/local/lib/momken-mcp/../evil", Operation: "tools/list"}},
@@ -44,7 +44,7 @@ func TestValidateRequestAllowsOnlyBoundedStdioOperations(t *testing.T) {
 }
 
 func TestValidateRequestRejectsOversizedAndUnsafeEnvironment(t *testing.T) {
-	base := runnerRequest{Command: "/usr/local/lib/momken-mcp/server", Operation: "tools/list"}
+	base := runnerRequest{ID:"base", Command: "/usr/local/lib/momken-mcp/server", Operation: "tools/list"}
 	base.Args = make([]string, maxRunnerArgs+1)
 	if err := validateRunnerRequest(base, []string{"/usr/local/lib/momken-mcp"}, nil); err == nil {
 		t.Fatal("expected too many arguments to be rejected")
