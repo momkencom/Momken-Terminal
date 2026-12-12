@@ -1,0 +1,96 @@
+name: momken-terminal-coolify
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in Coolify}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in Coolify}
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in Coolify}
+    volumes:
+      - production_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build:
+      context: .
+      dockerfile: services/api/Dockerfile
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}?sslmode=disable
+      CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:?Set a 64-character hex key in Coolify}
+      MCP_ADMIN_KEY: ${MCP_ADMIN_KEY:-}
+      MCP_PUBLIC_ORIGIN: ${MCP_PUBLIC_ORIGIN:?Set the public HTTPS origin in Coolify}
+      LOCAL_USER_EMAIL: ${LOCAL_USER_EMAIL:-admin@momken.com}
+      LOCAL_ADMIN_PASSWORD: ${LOCAL_ADMIN_PASSWORD:-}
+      REGISTRATION_MODE: ${REGISTRATION_MODE:-closed}
+      REGISTRATION_INVITE_CODE: ${REGISTRATION_INVITE_CODE:-}
+      API_ADDR: 0.0.0.0:8081
+      SSH_KNOWN_HOSTS: /home/app/.ssh/known_hosts
+      EPHEMERAL_DOWNLOAD_DIR: /var/lib/momken-terminal/ephemeral-downloads
+      EPHEMERAL_DOWNLOAD_TTL_MINUTES: ${EPHEMERAL_DOWNLOAD_TTL_MINUTES:-30}
+      EPHEMERAL_DOWNLOAD_MAX_TTL_MINUTES: ${EPHEMERAL_DOWNLOAD_MAX_TTL_MINUTES:-1440}
+      MONITORING_MEMORY_ALERT_PERCENT: ${MONITORING_MEMORY_ALERT_PERCENT:-85}
+      MONITORING_DISK_ALERT_PERCENT: ${MONITORING_DISK_ALERT_PERCENT:-85}
+      MONITORING_LOAD_ALERT_THRESHOLD: ${MONITORING_LOAD_ALERT_THRESHOLD:-4}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      MOMKEN_HEALTH_ANDROID_PROJECT: ""
+      ANDROID_CLI_PATH: ""
+      ANDROID_HOME: ""
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - /etc/momken-terminal/ssh/known_hosts:/home/app/.ssh/known_hosts:ro
+      - preview_artifacts:/workspace/momken-health/artifacts/compose-previews
+      - ephemeral_downloads:/var/lib/momken-terminal/ephemeral-downloads
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:8081/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  web:
+    build:
+      context: ./apps/web
+      dockerfile: Dockerfile
+      args:
+        API_INTERNAL_URL: http://api:8081
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      API_INTERNAL_URL: http://api:8081
+      HOSTNAME: 0.0.0.0
+      PORT: "3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    expose:
+      - "3000"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+volumes:
+  production_pgdata:
+    external: true
+    name: momken-terminal-production-pgdata
+  preview_artifacts:
+    external: true
+    name: momken-terminal-production-preview-artifacts
+  ephemeral_downloads:
+    external: true
+    name: momken-terminal-production-ephemeral-downloads
