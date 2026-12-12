@@ -3,6 +3,7 @@ package localmcprunner
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -19,8 +20,9 @@ func TestCallUsesUnixSocketAndReturnsStructuredResult(t *testing.T) {
 		conn, err := listener.Accept()
 		if err != nil { return }
 		defer conn.Close()
+		raw, _ := io.ReadAll(conn)
 		var req Request
-		_ = json.NewDecoder(conn).Decode(&req)
+		_ = json.Unmarshal(raw, &req)
 		_ = json.NewEncoder(conn).Encode(Response{ID:req.ID, Result:json.RawMessage(`{"tools":[]}`)})
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
