@@ -110,16 +110,14 @@ func (h *Handler) createLocalMCPServer(w http.ResponseWriter, r *http.Request) {
 	if !ok { return }
 	input, ok := decodeLocalMCPInput(w,r)
 	if !ok { return }
-	if input.Target == localmcp.TargetTerminalHost {
-		writeError(w,http.StatusServiceUnavailable,"terminal-host local MCP runtime is not provisioned; host-local execution is disabled")
-		return
-	}
-	var hostOwner string
-	var agentTokenHash sql.NullString
-	err := h.db.QueryRowContext(r.Context(), `SELECT user_id::text,agent_token_hash FROM hosts WHERE id=$1`,input.HostID).Scan(&hostOwner,&agentTokenHash)
-	if errors.Is(err,sql.ErrNoRows) || hostOwner != userID || !agentTokenHash.Valid {
-		writeError(w,http.StatusBadRequest,"device must be an enrolled Agent device owned by this user")
-		return
+	if input.Target == localmcp.TargetDevice {
+		var hostOwner string
+		var agentTokenHash sql.NullString
+		err := h.db.QueryRowContext(r.Context(), `SELECT user_id::text,agent_token_hash FROM hosts WHERE id=$1`,input.HostID).Scan(&hostOwner,&agentTokenHash)
+		if errors.Is(err,sql.ErrNoRows) || hostOwner != userID || !agentTokenHash.Valid {
+			writeError(w,http.StatusBadRequest,"device must be an enrolled Agent device owned by this user")
+			return
+		}
 	}
 	envJSON, err := json.Marshal(input.Environment)
 	if err != nil { writeError(w,400,"invalid environment"); return }
@@ -130,9 +128,9 @@ func (h *Handler) createLocalMCPServer(w http.ResponseWriter, r *http.Request) {
 	var item localMCPServerResponse
 	var args []byte
 	err = h.db.QueryRowContext(r.Context(), `INSERT INTO local_mcp_servers(owner_user_id,name,description,target,host_id,command,args,working_directory,environment_ciphertext,approval_required)
-		VALUES($1,$2,$3,'device',$4,$5,$6::jsonb,$7,$8,$9)
+		VALUES($1,$2,$3,$4,NULLIF($5,'')::uuid,$6,$7::jsonb,$8,$9,$10)
 		RETURNING id::text,name,description,target,host_id::text,command,args,working_directory,enabled,approval_required,created_at,updated_at`,
-		userID,input.Name,input.Description,input.HostID,input.Command,string(argsJSON),input.WorkingDirectory,ciphertext,input.ApprovalRequired).
+		userID,input.Name,input.Description,string(input.Target),input.HostID,input.Command,string(argsJSON),input.WorkingDirectory,ciphertext,input.ApprovalRequired).
 		Scan(&item.ID,&item.Name,&item.Description,&item.Target,&item.HostID,&item.Command,&args,&item.WorkingDirectory,&item.Enabled,&item.ApprovalRequired,&item.CreatedAt,&item.UpdatedAt)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()),"unique") { writeError(w,409,"a local MCP server with this name already exists"); return }
