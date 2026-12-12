@@ -19,6 +19,7 @@ type localMCPServerInput struct {
 	Target localmcp.Target `json:"target"`
 	HostID string `json:"host_id"`
 	Command string `json:"command"`
+	Args []string `json:"args"`
 	WorkingDirectory string `json:"working_directory"`
 	Environment map[string]string `json:"environment"`
 	ApprovalRequired bool `json:"approval_required"`
@@ -30,7 +31,6 @@ type localMCPServerResponse struct {
 	Target localmcp.Target `json:"target"`
 	HostID string `json:"host_id,omitempty"`
 	Command string `json:"command"`
-	Args []string `json:"args"`
 	WorkingDirectory string `json:"working_directory,omitempty"`
 	Enabled bool `json:"enabled"`
 	ApprovalRequired bool `json:"approval_required"`
