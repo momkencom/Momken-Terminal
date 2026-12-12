@@ -96,6 +96,7 @@ func NewWithDB(db *sql.DB, encryptionKey []byte, userEmail string) http.Handler 
 		mux.HandleFunc("POST /api/v1/mcp/local-servers/{id}/enable", h.setLocalMCPServerEnabled)
 		mux.HandleFunc("POST /api/v1/mcp/local-servers/{id}/disable", h.setLocalMCPServerEnabled)
 		mux.HandleFunc("GET /api/v1/mcp/local-servers/{id}/tools", h.listLocalMCPServerTools)
+		mux.HandleFunc("POST /api/v1/mcp/local-servers/{id}/refresh", h.refreshLocalMCPServerTools)
 		mux.HandleFunc("PUT /api/v1/mcp/local-servers/{id}/tools/{toolName}", h.setLocalMCPToolEnabled)
 		mux.HandleFunc("GET /api/v1/mcp/tokens", h.listMCPTokens)
 		mux.HandleFunc("POST /api/v1/mcp/tokens", h.createMCPToken)
