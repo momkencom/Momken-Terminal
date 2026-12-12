@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -89,9 +90,30 @@ func executeLocalMCPTask(parent context.Context, c command, p localMCPTaskPayloa
 	if err := validateLocalMCPTask(p); err != nil { out.Error=err.Error(); return out }
 	seconds := c.TimeoutSeconds
 	if seconds < 1 || seconds > 30 { seconds = 30 }
+	resolved,resolveErr:=filepath.EvalSymlinks(p.Command)
+	if resolveErr!=nil { out.Error="configured local MCP executable is unavailable"; return out }
+	info,statErr:=os.Stat(resolved)
+	if statErr!=nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111==0 { out.Error="configured local MCP executable is not a regular executable file"; return out }
+	switch strings.ToLower(filepath.Base(resolved)) {
+	case "sh","bash","dash","zsh","fish","csh","tcsh","cmd.exe","powershell.exe","pwsh":
+		out.Error="shell executables are not allowed"; return out
+	}
+	p.Command=resolved
+	if p.WorkingDirectory!="" {
+		cwdInfo,cwdErr:=os.Stat(p.WorkingDirectory)
+		if cwdErr!=nil || !cwdInfo.IsDir() { out.Error="configured local MCP working directory is unavailable"; return out }
+	}
 	ctx,cancel := context.WithTimeout(parent,time.Duration(seconds)*time.Second)
 	defer cancel()
 	proc := exec.CommandContext(ctx,p.Command,p.Args...)
+	proc.SysProcAttr=&syscall.SysProcAttr{Setpgid:true}
+	proc.Cancel=func() error {
+		if proc.Process==nil { return nil }
+		err:=syscall.Kill(-proc.Process.Pid,syscall.SIGKILL)
+		if errors.Is(err,syscall.ESRCH) { return nil }
+		return err
+	}
+	proc.WaitDelay=time.Second
 	proc.Dir = p.WorkingDirectory
 	proc.Env = make([]string,0,len(p.Environment))
 	for key,value := range p.Environment { proc.Env=append(proc.Env,key+"="+value) }
