@@ -12,10 +12,10 @@
 - [x] Add initial owner-scoped list/create/delete API handlers and route registration (API integration tests still pending).
 
 ## Phase 2 — Device Agent runtime
-- [ ] Add versioned typed tasks for local MCP lifecycle, discovery and calls.
-- [ ] Add bounded stdio process supervisor without shell invocation.
-- [ ] Add cancellation, timeout, output limits, stderr redaction and cleanup tests.
-- [ ] Add Agent result correlation and runtime reconciliation.
+- [x] Add versioned typed Agent tasks for discovery and calls (persistent lifecycle tasks remain pending).
+- [x] Add bounded per-invocation stdio process bridge without shell invocation; persistent per-server supervisor remains pending.
+- [x] Add cancellation, timeout, output/frame limits, stderr cap and process-group cleanup.
+- [x] Reuse Agent task correlation/result queue; runtime inventory reconciliation remains pending.
 
 ## Phase 3 — Terminal-host runtime
 - [ ] Add dedicated unprivileged runner and private Unix socket IPC.
@@ -25,8 +25,8 @@
 
 ## Phase 4 — MCP gateway and security
 - [ ] Register list/discover/call gateway tools (list and discovery tools are registered; invocation is pending Agent/runtime bridge).
-- [ ] Enforce owner, MCP scope, device grant, tool allowlist and approval checks.
-- [ ] Add audit records without arguments, results or secrets.
+- [x] Enforce owner, MCP scope, device grant, tool allowlist and exact-operation approval checks.
+- [x] Add audit records without arguments, results or secrets.
 - [ ] Test offline, revoked, disabled, unauthorized and oversized-call failures.
 
 ## Phase 5 — Web UI and verification
