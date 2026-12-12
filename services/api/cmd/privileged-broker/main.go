@@ -40,6 +40,9 @@ func run(args []string) error {
 	if err := verifyConfig(*configPath); err != nil {
 		return err
 	}
+	if err := verifyRootDirectoryChain(filepath.Dir(*socketPath)); err != nil {
+		return fmt.Errorf("verify broker socket directory: %w", err)
+	}
 	cfg, err := helper.LoadConfig(*configPath)
 	if err != nil {
 		return fmt.Errorf("load helper trust configuration: %w", err)
@@ -56,6 +59,9 @@ func verifyConfig(path string) error {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return errors.New("helper config path must be absolute and clean")
 	}
+	if err := verifyRootDirectoryChain(filepath.Dir(path)); err != nil {
+		return fmt.Errorf("helper config directory: %w", err)
+	}
 	info, err := os.Lstat(path)
 	if err != nil {
 		return err
@@ -65,4 +71,26 @@ func verifyConfig(path string) error {
 		return errors.New("helper config must be a root-owned regular file with mode 0600")
 	}
 	return nil
+}
+
+func verifyRootDirectoryChain(path string) error {
+	current, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	for {
+		info, err := os.Lstat(current)
+		if err != nil {
+			return err
+		}
+		stat, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || stat.Uid != 0 || info.Mode().Perm()&0022 != 0 {
+			return fmt.Errorf("directory %s must be root-owned and not writable by group or other", current)
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			return nil
+		}
+		current = parent
+	}
 }
