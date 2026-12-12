@@ -102,7 +102,7 @@ func executeLocalMCPTask(c command, p localMCPTaskPayload) result {
 	stderr := &localMCPStderr{}
 	proc.Stderr=stderr
 	if err=proc.Start(); err != nil { out.Error="could not start configured local MCP executable"; return out }
-	defer func(){ if proc.Process!=nil { _=proc.Process.Kill() } }()
+	defer func(){ if proc.Process!=nil { _=proc.Process.Kill() }; _=proc.Wait() }()
 	writer := bufio.NewWriter(stdin)
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte,4096),localMCPMaxFrameBytes)
@@ -141,7 +141,7 @@ func executeLocalMCPTask(c command, p localMCPTaskPayload) result {
 		out.Error="could not complete local MCP initialization"; return out
 	}
 	request := map[string]any{"jsonrpc":"2.0","id":2,"method":p.Operation,"params":map[string]any{}}
-	if p.Operation=="tools/call" { request["params"]=map[string]any{"name":p.ToolName,"arguments":p.Arguments} }
+	if p.Operation=="tools/call" { if p.Arguments==nil { p.Arguments=map[string]any{} }; request["params"]=map[string]any{"name":p.ToolName,"arguments":p.Arguments} }
 	if err=send(request); err!=nil { out.Error="could not send local MCP request"; return out }
 	response,err:=readResponse(2)
 	if err!=nil {
