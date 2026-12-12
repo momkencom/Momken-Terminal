@@ -20,7 +20,7 @@ Do not expose arbitrary MCP ports, install packages automatically, use shell int
 
 ## 3. Domain model
 
-A definition contains: id, owner_user_id, name, description, target (device or terminal_host), host_id (required only for device), transport (stdio), executable path or approved executable ID, argv array, optional working directory, encrypted environment JSON, enabled flag, approval policy and timestamps.
+A definition contains: id, owner_user_id, name, description, target (device or terminal_host), host_id (required only for device), transport (stdio), executable path or approved executable ID, encrypted argv JSON, optional working directory, encrypted environment JSON, enabled flag, approval policy and timestamps. Both argv and environment are write-only in management responses.
 
 Runtime state and discovered tool metadata are stored separately. Tool allowlists are explicit. Secrets are write-only and never returned in list/get responses.
 
@@ -30,7 +30,7 @@ Invocation authorization is the intersection of owner ownership, MCP token scope
 
 ### Device-local
 
-The API dispatches versioned typed Agent tasks: local_mcp.start, local_mcp.stop, local_mcp.health, local_mcp.discover and local_mcp.call. The Agent maintains a bounded supervisor per server ID and starts only the registered executable and argv without a shell. It speaks MCP JSON-RPC over stdio, validates frames, correlates request IDs and enforces time/output caps.
+The API dispatches versioned typed Agent tasks: local_mcp.start, local_mcp.stop, local_mcp.health, local_mcp.discover and local_mcp.call. The initial Agent bridge starts the registered executable for each discovery or tool-call task, without a shell, and terminates its process group after the response. It speaks MCP JSON-RPC over stdio, validates frames, correlates request IDs and enforces time/output caps. A persistent per-server supervisor with explicit start/stop/health remains a later phase; first release supports stateless stdio servers.
 
 On reconnect, the Agent reports runtime inventory. The API reconciles state without replaying tool calls. Timed-out or disconnected calls are not automatically retried unless explicitly idempotent.
 
