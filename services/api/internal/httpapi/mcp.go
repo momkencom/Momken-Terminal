@@ -3731,7 +3731,7 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		if err:=h.db.QueryRowContext(ctx,`SELECT connection_type,COALESCE(agent_last_seen_at>now()-interval '90 seconds',false) FROM hosts WHERE id=$1 AND user_id=$2`,hostID,auth.userID).Scan(&connectionType,&online); err!=nil || !online || (connectionType!="hybrid" && connectionType!="agent") {
 			return nil,nil,errors.New("local MCP device Agent is offline or not enrolled")
 		}
-		payload:=map[string]any{"command":command,"args":args,"working_directory":workingDirectory,"environment_ciphertext":envCiphertext}
+		payload:=map[string]any{"command":command,"args_ciphertext":argsCiphertext,"working_directory":workingDirectory,"environment_ciphertext":envCiphertext}
 		output,err:=h.runAgentTask(ctx,hostID,auth.userID,"local_mcp_discover",payload,30*time.Second)
 		if err!=nil { return nil,nil,err }
 		var discovered struct { Tools []struct { Name string `json:"name"`; Description string `json:"description"`; InputSchema json.RawMessage `json:"inputSchema"` } `json:"tools"` }
