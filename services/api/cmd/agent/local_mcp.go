@@ -84,12 +84,12 @@ func (w *localMCPStderr) Write(p []byte) (int,error) {
 	return len(p),nil
 }
 
-func executeLocalMCPTask(c command, p localMCPTaskPayload) result {
+func executeLocalMCPTask(parent context.Context, c command, p localMCPTaskPayload) result {
 	out := result{ID:c.ID,ExitCode:-1}
 	if err := validateLocalMCPTask(p); err != nil { out.Error=err.Error(); return out }
 	seconds := c.TimeoutSeconds
 	if seconds < 1 || seconds > 30 { seconds = 30 }
-	ctx,cancel := context.WithTimeout(context.Background(),time.Duration(seconds)*time.Second)
+	ctx,cancel := context.WithTimeout(parent,time.Duration(seconds)*time.Second)
 	defer cancel()
 	proc := exec.CommandContext(ctx,p.Command,p.Args...)
 	proc.Dir = p.WorkingDirectory
