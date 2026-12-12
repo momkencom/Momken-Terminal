@@ -3,8 +3,8 @@ SHELL := /usr/bin/env bash
 .SHELLFLAGS := -Eeuo pipefail -c
 
 ROOT_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
-ENV_FILE ?= .env.production
-COMPOSE_FILE ?= deploy/production/compose.yaml
+ENV_FILE ?= $(ROOT_DIR)/.env.production
+COMPOSE_FILE ?= $(ROOT_DIR)/deploy/production/compose.yaml
 COMPOSE := docker compose --env-file $(ENV_FILE) -f $(COMPOSE_FILE)
 PUBLIC_URL ?= https://terminal.momken.com
 HEALTH_TIMEOUT ?= 180
@@ -67,7 +67,7 @@ logs-db: check-docker ## Follow PostgreSQL logs
 	@$(COMPOSE) logs -f --tail=100 db
 
 backup: check-env ## Create a compressed PostgreSQL production backup
-	@./deploy/scripts/backup-production-db.sh
+	@$(ROOT_DIR)/deploy/scripts/backup-production-db.sh
 
 health: check-docker ## Wait until API and web containers report healthy
 	@deadline=$$((SECONDS + $(HEALTH_TIMEOUT))); \
