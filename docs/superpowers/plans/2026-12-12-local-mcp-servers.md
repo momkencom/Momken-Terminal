@@ -7,9 +7,9 @@
 ## Phase 1 — Contracts and persistence
 - [x] Confirm both targets: enrolled device and Terminal API host.
 - [x] Define stdio-only transport and shared MCP gateway.
-- [ ] Add migration 030 for owner-scoped definitions, encrypted env, allowlists and runtime state.
-- [ ] Add domain validation tests for target/host combinations, argv, cwd, env and limits.
-- [ ] Add API management handlers and route tests.
+- [x] Add migration 030 for owner-scoped definitions, encrypted env, allowlists and runtime state.
+- [x] Add domain validation tests for target/host combinations, argv, cwd, env and limits.
+- [x] Add initial owner-scoped list/create/delete API handlers and route registration (API integration tests still pending).
 
 ## Phase 2 — Device Agent runtime
 - [ ] Add versioned typed tasks for local MCP lifecycle, discovery and calls.
@@ -24,7 +24,7 @@
 - [ ] Add runner integration and failure-isolation tests.
 
 ## Phase 4 — MCP gateway and security
-- [ ] Register list/discover/call gateway tools.
+- [ ] Register list/discover/call gateway tools (list and discovery tools are registered; invocation is pending Agent/runtime bridge).
 - [ ] Enforce owner, MCP scope, device grant, tool allowlist and approval checks.
 - [ ] Add audit records without arguments, results or secrets.
 - [ ] Test offline, revoked, disabled, unauthorized and oversized-call failures.
