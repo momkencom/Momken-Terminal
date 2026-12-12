@@ -487,7 +487,7 @@ func TestMCPApprovalLifecycleUsesTenMinuteExpiryAndExpiresStaleRequests(t *testi
 	code := string(source)
 	for _, required := range []string{
 		"now()+interval '10 minutes'",
-		"SET status='expired' WHERE id=$1 AND user_id=$2 AND token_id=$3 AND host_id=$4 AND tool=$5 AND payload_sha256=$6 AND expires_at<=now()",
+		"SET status='expired' WHERE id=$1 AND user_id=$2 AND token_id=$3 AND host_id IS NOT DISTINCT FROM NULLIF($4,'')::uuid AND tool=$5 AND payload_sha256=$6 AND expires_at<=now() AND status IN ('pending','approved')",
 		"SET status='expired' WHERE user_id=$1 AND status='pending' AND expires_at<=now()",
 	} {
 		if !strings.Contains(code, required) {
@@ -503,7 +503,7 @@ func TestMCPApprovalExpiryMutationIsScopedToAuthenticatedOperation(t *testing.T)
 	}
 	code := string(source)
 	for _, required := range []string{
-		"WHERE id=$1 AND user_id=$2 AND token_id=$3 AND host_id=$4 AND tool=$5 AND payload_sha256=$6 AND expires_at<=now() AND status IN ('pending','approved')",
+		"WHERE id=$1 AND user_id=$2 AND token_id=$3 AND host_id IS NOT DISTINCT FROM NULLIF($4,'')::uuid AND tool=$5 AND payload_sha256=$6 AND expires_at<=now() AND status IN ('pending','approved')",
 	} {
 		if !strings.Contains(code, required) {
 			t.Errorf("expired approval mutation must be scoped to the authenticated operation; missing %q", required)
