@@ -141,12 +141,26 @@ func (h *Handler) createLocalMCPServer(w http.ResponseWriter, r *http.Request) {
 	if err := json.Unmarshal(args,&item.Args); err != nil { writeError(w,500,"could not read saved server arguments"); return }
 	item.State = "stopped"
 	_, _ = h.db.ExecContext(r.Context(),`INSERT INTO local_mcp_server_runtime(server_id,state) VALUES($1,'stopped') ON CONFLICT(server_id) DO NOTHING`,item.ID)
+	metadata, _ := json.Marshal(map[string]any{"target": item.Target, "host_id": item.HostID, "name": item.Name})
+	if _, err := h.db.ExecContext(r.Context(),`INSERT INTO audit_events(user_id,actor_type,action,resource_type,resource_id,metadata) VALUES($1,'user','local_mcp_server.created','local_mcp_server',$2,$3::jsonb)`,userID,item.ID,string(metadata)); err != nil {
+		_, _ = h.db.ExecContext(r.Context(),`DELETE FROM local_mcp_servers WHERE id=$1 AND owner_user_id=$2`,item.ID,userID)
+		writeError(w,500,"could not record local MCP server audit")
+		return
+	}
 	writeJSON(w,http.StatusCreated,item)
 }
 
 func (h *Handler) deleteLocalMCPServer(w http.ResponseWriter, r *http.Request) {
 	userID, ok := h.localMCPUser(w,r)
 	if !ok { return }
+	var name string
+	if err := h.db.QueryRowContext(r.Context(),`SELECT name FROM local_mcp_servers WHERE id=$1 AND owner_user_id=$2`,r.PathValue("id"),userID).Scan(&name); errors.Is(err,sql.ErrNoRows) {
+		writeError(w,404,"local MCP server not found"); return
+	} else if err != nil { writeError(w,500,"could not load local MCP server"); return }
+	metadata, _ := json.Marshal(map[string]any{"name": name})
+	if _, err := h.db.ExecContext(r.Context(),`INSERT INTO audit_events(user_id,actor_type,action,resource_type,resource_id,metadata) VALUES($1,'user','local_mcp_server.deleted','local_mcp_server',$2,$3::jsonb)`,userID,r.PathValue("id"),string(metadata)); err != nil {
+		writeError(w,500,"could not record local MCP server audit"); return
+	}
 	result, err := h.db.ExecContext(r.Context(),`DELETE FROM local_mcp_servers WHERE id=$1 AND owner_user_id=$2`,r.PathValue("id"),userID)
 	if err != nil { writeError(w,500,"could not delete local MCP server"); return }
 	count, err := result.RowsAffected()
