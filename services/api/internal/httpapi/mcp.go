@@ -3720,8 +3720,8 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		return nil,result,nil
 	})
 
-	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "local_mcp_server_tools_refresh", Title: "Discover local MCP tools", Description: "Connect to an enabled device-local MCP server through its enrolled Agent and refresh its tool catalog. Newly discovered tools are disabled until explicitly allowlisted by the owner.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, in localMCPServerToolsInput) (*mcp.CallToolResult, map[string]any, error) {
-		if err:=require("read"); err!=nil { return nil,nil,err }
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "local_mcp_server_tools_refresh", Title: "Discover local MCP tools", Description: "Connect to an enabled device-local MCP server through its enrolled Agent and refresh its tool catalog. Requires exec scope. Newly discovered tools are disabled until explicitly allowlisted by the owner.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in localMCPServerToolsInput) (*mcp.CallToolResult, map[string]any, error) {
+		if err:=require("exec"); err!=nil { return nil,nil,err }
 		var target localmcp.Target
 		var hostID,command,workingDirectory,envCiphertext string
 		var argsJSON []byte
