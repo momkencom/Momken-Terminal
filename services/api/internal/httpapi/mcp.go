@@ -3685,16 +3685,23 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		var enabled, approvalRequired bool
 		err := h.db.QueryRowContext(ctx,`SELECT target,COALESCE(host_id::text,''),command,args_ciphertext,working_directory,environment_ciphertext,enabled,approval_required FROM local_mcp_servers WHERE id=$1 AND owner_user_id=$2`,in.ServerID,auth.userID).Scan(&target,&hostID,&command,&argsCiphertext,&workingDirectory,&envCiphertext,&enabled,&approvalRequired)
 		if err != nil { return nil,nil,errors.New("local MCP server not found") }
-		if target != localmcp.TargetDevice { return nil,nil,errors.New("terminal-host local MCP runtime is not provisioned") }
 		if !enabled { return nil,nil,errors.New("local MCP server is disabled") }
-		if !mcpTokenHostAllowed(ctx,h.db,auth,hostID) { return nil,nil,errors.New("MCP token is not allowed to access this device") }
+		if target == localmcp.TargetDevice {
+			if !mcpTokenHostAllowed(ctx,h.db,auth,hostID) { return nil,nil,errors.New("MCP token is not allowed to access this device") }
+		} else if target == localmcp.TargetTerminalHost {
+			if !hostLocalMCPRunnerConfigured() { return nil,nil,errors.New("terminal-host MCP runner is not provisioned") }
+		} else {
+			return nil,nil,errors.New("unsupported local MCP target")
+		}
 		var allowed bool
 		if err := h.db.QueryRowContext(ctx,`SELECT EXISTS(SELECT 1 FROM local_mcp_server_tools WHERE server_id=$1 AND tool_name=$2 AND enabled=TRUE)`,in.ServerID,in.ToolName).Scan(&allowed); err != nil { return nil,nil,err }
 		if !allowed { return nil,nil,errors.New("local MCP tool is not enabled in the server allowlist") }
-		var connectionType string
-		var agentOnline bool
-		if err := h.db.QueryRowContext(ctx,`SELECT connection_type,COALESCE(agent_last_seen_at>now()-interval '90 seconds',false) FROM hosts WHERE id=$1 AND user_id=$2`,hostID,auth.userID).Scan(&connectionType,&agentOnline); err != nil { return nil,nil,errors.New("local MCP device is unavailable") }
-		if (connectionType!="hybrid" && connectionType!="agent") || !agentOnline { return nil,nil,errors.New("local MCP device Agent is offline or not enrolled") }
+		if target == localmcp.TargetDevice {
+			var connectionType string
+			var agentOnline bool
+			if err := h.db.QueryRowContext(ctx,`SELECT connection_type,COALESCE(agent_last_seen_at>now()-interval '90 seconds',false) FROM hosts WHERE id=$1 AND user_id=$2`,hostID,auth.userID).Scan(&connectionType,&agentOnline); err != nil { return nil,nil,errors.New("local MCP device is unavailable") }
+			if (connectionType!="hybrid" && connectionType!="agent") || !agentOnline { return nil,nil,errors.New("local MCP device Agent is offline or not enrolled") }
+		}
 		operationHash := mcpApprovalPayloadHash("local_mcp_tool_call",hostID,struct{ ServerID, ToolName string; Arguments map[string]any }{in.ServerID,in.ToolName,in.Arguments})
 		if approvalRequired || auth.requireApproval {
 			if in.ApprovalID=="" {
@@ -3704,9 +3711,15 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 			}
 			if err:=h.consumeMCPApproval(ctx,auth,in.ApprovalID,hostID,"local_mcp_tool_call",operationHash); err!=nil { return nil,nil,err }
 		}
-		payload:=map[string]any{"command":command,"args_ciphertext":argsCiphertext,"working_directory":workingDirectory,"environment_ciphertext":envCiphertext,"tool_name":in.ToolName,"arguments":in.Arguments}
 		started:=time.Now()
-		output,taskErr:=h.runAgentTask(ctx,hostID,auth.userID,"local_mcp_call",payload,30*time.Second)
+		var output string
+		var taskErr error
+		if target == localmcp.TargetDevice {
+			payload:=map[string]any{"command":command,"args_ciphertext":argsCiphertext,"working_directory":workingDirectory,"environment_ciphertext":envCiphertext,"tool_name":in.ToolName,"arguments":in.Arguments}
+			output,taskErr=h.runAgentTask(ctx,hostID,auth.userID,"local_mcp_call",payload,30*time.Second)
+		} else {
+			output,taskErr=h.runTerminalHostLocalMCP(ctx,in.ServerID,command,argsCiphertext,workingDirectory,envCiphertext,"tools/call",in.ToolName,in.Arguments)
+		}
 		duration:=time.Since(started).Milliseconds()
 		audit(ctx,"local_mcp_tool_call",hostID,map[string]any{"server_id":in.ServerID,"tool_name":in.ToolName,"duration_ms":duration,"success":taskErr==nil,"approval_id":in.ApprovalID})
 		if taskErr!=nil { return nil,nil,taskErr }
@@ -3723,16 +3736,23 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		var enabled bool
 		err:=h.db.QueryRowContext(ctx,`SELECT target,COALESCE(host_id::text,''),command,args_ciphertext,working_directory,environment_ciphertext,enabled FROM local_mcp_servers WHERE id=$1 AND owner_user_id=$2`,in.ServerID,auth.userID).Scan(&target,&hostID,&command,&argsCiphertext,&workingDirectory,&envCiphertext,&enabled)
 		if err!=nil { return nil,nil,errors.New("local MCP server not found") }
-		if target!=localmcp.TargetDevice { return nil,nil,errors.New("terminal-host local MCP runtime is not provisioned") }
 		if !enabled { return nil,nil,errors.New("local MCP server is disabled") }
-		if !mcpTokenHostAllowed(ctx,h.db,auth,hostID) { return nil,nil,errors.New("MCP token is not allowed to access this device") }
-		var connectionType string
-		var online bool
-		if err:=h.db.QueryRowContext(ctx,`SELECT connection_type,COALESCE(agent_last_seen_at>now()-interval '90 seconds',false) FROM hosts WHERE id=$1 AND user_id=$2`,hostID,auth.userID).Scan(&connectionType,&online); err!=nil || !online || (connectionType!="hybrid" && connectionType!="agent") {
-			return nil,nil,errors.New("local MCP device Agent is offline or not enrolled")
+		var output string
+		if target == localmcp.TargetDevice {
+			if !mcpTokenHostAllowed(ctx,h.db,auth,hostID) { return nil,nil,errors.New("MCP token is not allowed to access this device") }
+			var connectionType string
+			var online bool
+			if err:=h.db.QueryRowContext(ctx,`SELECT connection_type,COALESCE(agent_last_seen_at>now()-interval '90 seconds',false) FROM hosts WHERE id=$1 AND user_id=$2`,hostID,auth.userID).Scan(&connectionType,&online); err!=nil || !online || (connectionType!="hybrid" && connectionType!="agent") {
+				return nil,nil,errors.New("local MCP device Agent is offline or not enrolled")
+			}
+			payload:=map[string]any{"command":command,"args_ciphertext":argsCiphertext,"working_directory":workingDirectory,"environment_ciphertext":envCiphertext}
+			output,err=h.runAgentTask(ctx,hostID,auth.userID,"local_mcp_discover",payload,30*time.Second)
+		} else if target == localmcp.TargetTerminalHost {
+			if !hostLocalMCPRunnerConfigured() { return nil,nil,errors.New("terminal-host MCP runner is not provisioned") }
+			output,err=h.runTerminalHostLocalMCP(ctx,in.ServerID,command,argsCiphertext,workingDirectory,envCiphertext,"tools/list","",nil)
+		} else {
+			return nil,nil,errors.New("unsupported local MCP target")
 		}
-		payload:=map[string]any{"command":command,"args_ciphertext":argsCiphertext,"working_directory":workingDirectory,"environment_ciphertext":envCiphertext}
-		output,err:=h.runAgentTask(ctx,hostID,auth.userID,"local_mcp_discover",payload,30*time.Second)
 		if err!=nil { return nil,nil,err }
 		var discovered struct { Tools []struct { Name string `json:"name"`; Description string `json:"description"`; InputSchema json.RawMessage `json:"inputSchema"` } `json:"tools"` }
 		if err:=json.Unmarshal([]byte(output),&discovered); err!=nil { return nil,nil,errors.New("Agent returned an invalid local MCP tools catalog") }
