@@ -33,19 +33,15 @@ services:
       API_ADDR: 0.0.0.0:8081
       HOME: /home/app
       SSH_KNOWN_HOSTS: /home/app/.ssh/known_hosts
+      MOMKEN_HEALTH_ANDROID_PROJECT: ""
+      ANDROID_CLI_PATH: ""
+      ANDROID_HOME: ""
       EPHEMERAL_DOWNLOAD_DIR: /var/lib/momken-terminal/ephemeral-downloads
-      MOMKEN_HEALTH_ANDROID_PROJECT: /workspace/momken-health/android
-      ANDROID_CLI_PATH: /usr/local/bin/android
-      ANDROID_HOME: /home/app/Android/Sdk
     depends_on:
       db:
         condition: service_healthy
     volumes:
-      - /home/barakanid/.ssh/known_hosts:/home/app/.ssh/known_hosts:ro
-      - /home/barakanid/.local/bin/android:/usr/local/bin/android:ro
-      - /home/barakanid/Android/Sdk:/home/app/Android/Sdk:ro
-      - /home/barakanid/.gradle:/home/app/.gradle
-      - /home/barakanid/momken_projects/momken-health/android:/workspace/momken-health/android:ro
+      - /etc/momken-terminal/ssh/known_hosts:/home/app/.ssh/known_hosts:ro
       - preview_artifacts:/workspace/momken-health/artifacts/compose-previews
       - ephemeral_downloads:/var/lib/momken-terminal/ephemeral-downloads
     healthcheck:
