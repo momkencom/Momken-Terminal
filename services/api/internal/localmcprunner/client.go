@@ -43,6 +43,9 @@ func Call(ctx context.Context, socket string, req Request) (json.RawMessage, err
 	if value,ok:=ctx.Deadline(); ok && value.Before(deadline) { deadline=value }
 	_ = conn.SetDeadline(deadline)
 	if err:=json.NewEncoder(conn).Encode(req); err!=nil { return nil,errors.New("could not send request to terminal-host MCP runner") }
+	if unixConn, ok := conn.(*net.UnixConn); ok {
+		if err := unixConn.CloseWrite(); err != nil { return nil,errors.New("could not finish terminal-host MCP runner request") }
+	}
 	var response Response
 	decoder:=json.NewDecoder(io.LimitReader(conn,maxResponseBytes+1))
 	if err:=decoder.Decode(&response); err!=nil { return nil,errors.New("terminal-host MCP runner returned an invalid response") }
