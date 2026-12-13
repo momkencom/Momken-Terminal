@@ -615,11 +615,18 @@ func (h *Handler) createMCPToken(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "token name must be 1 to 80 characters")
 		return
 	}
-	// AI-agent connections are full-access by default: no path/command allowlists
-	// and no per-operation approvals. Host ownership remains enforced below.
-	paths := []string{}
-	commands := []string{}
-	scopes, err := normalizeMCPScopes([]string{"read", "write", "exec"})
+	// New tokens are read-only unless the creator explicitly requests more access.
+	paths, err := normalizeMCPPaths(input.AllowedPaths)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	commands, err := normalizeMCPCommands(input.AllowedCommands)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	scopes, err := normalizeMCPScopes(input.Scopes)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
