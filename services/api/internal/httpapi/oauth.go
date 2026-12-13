@@ -580,6 +580,9 @@ func oauthMCPScopes(scopes []string) ([]string, error) {
 			mcpScopes = append(mcpScopes, scope)
 		}
 	}
+	if len(mcpScopes) == 0 {
+		return []string{}, nil
+	}
 	return normalizeMCPScopes(mcpScopes)
 }
 
