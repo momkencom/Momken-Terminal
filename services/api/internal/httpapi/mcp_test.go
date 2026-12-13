@@ -511,14 +511,12 @@ func TestMCPApprovalExpiryMutationIsScopedToAuthenticatedOperation(t *testing.T)
 	}
 }
 
-func TestDefaultMCPAgentScopesGrantFullAccess(t *testing.T) {
-	scopes, err := normalizeMCPScopes([]string{"read", "write", "exec"})
+func TestDefaultMCPAgentScopesAreReadOnly(t *testing.T) {
+	scopes, err := normalizeMCPScopes(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, scope := range []string{"read", "write", "exec"} {
-		if !hasMCPScope(scopes, scope) {
-			t.Fatalf("full-access agent missing %q: %v", scope, scopes)
-		}
+	if len(scopes) != 1 || scopes[0] != "read" {
+		t.Fatalf("new MCP tokens must default to read-only, got %v", scopes)
 	}
 }
