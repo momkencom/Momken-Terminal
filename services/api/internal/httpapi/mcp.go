@@ -648,7 +648,7 @@ func (h *Handler) createMCPToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	err = tx.QueryRowContext(r.Context(), `INSERT INTO mcp_tokens(user_id,name,token_hash,scopes,host_restrictions_enabled,path_restrictions_enabled,allowed_paths,command_restrictions_enabled,allowed_commands,require_approval) VALUES($1,$2,$3,$4,TRUE,FALSE,$5,FALSE,$6,FALSE) RETURNING id::text,name,array_to_json(scopes)::text,created_at`, userID, input.Name, hash[:], scopes, paths, commands).Scan(&item.ID, &item.Name, &scopesJSON, &item.CreatedAt)
+	err = tx.QueryRowContext(r.Context(), `INSERT INTO mcp_tokens(user_id,name,token_hash,scopes,host_restrictions_enabled,path_restrictions_enabled,allowed_paths,command_restrictions_enabled,allowed_commands,require_approval) VALUES($1,$2,$3,$4,TRUE,$7,$5,$8,$6,FALSE) RETURNING id::text,name,array_to_json(scopes)::text,created_at`, userID, input.Name, hash[:], scopes, paths, commands, len(paths) > 0, len(commands) > 0).Scan(&item.ID, &item.Name, &scopesJSON, &item.CreatedAt)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not create MCP token")
 		return
