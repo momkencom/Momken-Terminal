@@ -92,6 +92,10 @@ func TestOAuthMCPScopesDoNotEscalateRequestedCapabilities(t *testing.T) {
 	if err != nil || !containsString(got, "exec") || !containsString(got, "write") || !containsString(got, "read") {
 		t.Fatalf("explicit exec scope should retain the documented hierarchy: %v, %v", got, err)
 	}
+	got, err = oauthMCPScopes([]string{"offline_access"})
+	if err != nil || len(got) != 0 {
+		t.Fatalf("refresh-only OAuth grant must not receive MCP tool access: %v, %v", got, err)
+	}
 }
 
 func TestOAuthRegisterInputAcceptsStandardDynamicRegistrationMetadata(t *testing.T) {
