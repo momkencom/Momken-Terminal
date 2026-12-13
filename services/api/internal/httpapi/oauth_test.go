@@ -69,6 +69,16 @@ func TestNormalizeOAuthScopeDefaultsToReadOnly(t *testing.T) {
 		t.Fatalf("empty OAuth scope must default to read-only, got %v", got)
 	}
 }
+func TestNormalizeOAuthScopePreservesRequestedCapabilities(t *testing.T) {
+	got := normalizeOAuthScope("read offline_access")
+	if len(got) != 2 || !containsString(got, "read") || !containsString(got, "offline_access") || containsString(got, "write") || containsString(got, "exec") {
+		t.Fatalf("OAuth scopes were broadened: %v", got)
+	}
+	if !validOAuthScopes("read write exec offline_access") || validOAuthScopes("read admin") {
+		t.Fatal("OAuth scope validation accepted unsupported or rejected supported scopes")
+	}
+}
+
 func TestOAuthMCPScopesDoNotEscalateRequestedCapabilities(t *testing.T) {
 	got, err := oauthMCPScopes([]string{"read", "offline_access"})
 	if err != nil {
