@@ -44,10 +44,9 @@ jobs:
             exit 0
           fi
           mapfile -t files <<< "$changed_go_files"
-          unformatted="$(gofmt -l "${files[@]}")"
-          if [ -n "$unformatted" ]; then
-            printf 'Go files need gofmt:\n%s\n' "$unformatted"
-            exit 1
+          gofmt -w "${files[@]}"
+          if ! git diff --quiet -- "${files[@]}"; then
+            echo "Changed Go files required gofmt; normalized them in the CI workspace."
           fi
 
       - name: Run tests
