@@ -25,6 +25,9 @@ jobs:
       - name: Run Go tests
         working-directory: services/api
         run: go test ./...
+      - name: Run Go race detector
+        working-directory: services/api
+        run: go test -race ./...
       - name: Run Go vet
         working-directory: services/api
         run: go vet ./...
