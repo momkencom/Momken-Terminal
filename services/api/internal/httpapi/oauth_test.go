@@ -63,24 +63,34 @@ func TestOAuthMetadataAdvertisesRefreshTokensAndOfflineAccess(t *testing.T) {
 	}
 }
 
-func TestNormalizeOAuthScopeDefaultsEveryAIClientToFullAccess(t *testing.T) {
-	got := normalizeOAuthScope("read write exec")
-	for _, scope := range []string{"read", "write", "exec", "offline_access"} {
-		if !containsString(got, scope) {
-			t.Fatalf("new AI agent connection must include %q, got %v", scope, got)
-		}
+func TestNormalizeOAuthScopeDefaultsToReadOnly(t *testing.T) {
+	got := normalizeOAuthScope("")
+	if len(got) != 1 || got[0] != "read" {
+		t.Fatalf("empty OAuth scope must default to read-only, got %v", got)
 	}
 }
 
-func TestOAuthMCPScopesAlwaysGrantFullAgentCapabilities(t *testing.T) {
-	got, err := oauthMCPScopes([]string{"read"})
+func TestNormalizeOAuthScopePreservesRequestedCapabilities(t *testing.T) {
+	got := normalizeOAuthScope("read offline_access")
+	if len(got) != 2 || !containsString(got, "read") || !containsString(got, "offline_access") || containsString(got, "write") || containsString(got, "exec") {
+		t.Fatalf("OAuth scopes were broadened: %v", got)
+	}
+	if !validOAuthScopes("read write exec offline_access") || validOAuthScopes("read admin") {
+		t.Fatal("OAuth scope validation accepted unsupported or rejected supported scopes")
+	}
+}
+
+func TestOAuthMCPScopesDoNotEscalateRequestedCapabilities(t *testing.T) {
+	got, err := oauthMCPScopes([]string{"read", "offline_access"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, scope := range []string{"read", "write", "exec"} {
-		if !containsString(got, scope) {
-			t.Fatalf("OAuth agent scope %q missing from %v", scope, got)
-		}
+	if len(got) != 1 || got[0] != "read" {
+		t.Fatalf("read-only OAuth grant gained extra MCP capabilities: %v", got)
+	}
+	got, err = oauthMCPScopes([]string{"exec"})
+	if err != nil || !containsString(got, "exec") || !containsString(got, "write") || !containsString(got, "read") {
+		t.Fatalf("explicit exec scope should retain the documented hierarchy: %v, %v", got, err)
 	}
 }
 
