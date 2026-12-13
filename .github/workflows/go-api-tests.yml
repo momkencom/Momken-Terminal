@@ -2,7 +2,7 @@ name: Go API tests
 
 on:
   push:
-    branches: [security/p0-least-privilege]
+    branches: [main, security/p0-least-privilege]
     paths:
       - "services/api/**"
       - ".github/workflows/go-api-tests.yml"
