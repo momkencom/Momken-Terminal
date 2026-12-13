@@ -412,6 +412,10 @@ func (h *Handler) oauthAuthorize(w http.ResponseWriter, r *http.Request) {
 	challenge := r.Form.Get("code_challenge")
 	resource := r.Form.Get("resource")
 	state := r.Form.Get("state")
+	if !validOAuthScopes(r.Form.Get("scope")) {
+		writeError(w, 400, "unsupported OAuth scope")
+		return
+	}
 	if resource != h.publicOrigin(r)+"/mcp" {
 		writeError(w, 400, "resource must identify this MCP server")
 		return
@@ -483,7 +487,7 @@ func (h *Handler) renderOAuthConsent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "resource must identify this MCP server")
 		return
 	}
-	if q.Get("response_type") != "code" || q.Get("code_challenge_method") != "S256" || !validOAuthRedirect(redirectURI) || challenge == "" {
+	if q.Get("response_type") != "code" || q.Get("code_challenge_method") != "S256" || !validOAuthRedirect(redirectURI) || challenge == "" || !validOAuthScopes(q.Get("scope")) {
 		writeError(w, 400, "OAuth authorization code with PKCE S256 is required")
 		return
 	}
@@ -532,11 +536,33 @@ func (h *Handler) renderOAuthConsent(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = tmpl.Execute(w, map[string]any{"Name": name, "ClientID": clientID, "RedirectURI": redirectURI, "Challenge": challenge, "Resource": resource, "State": q.Get("state"), "Scope": strings.Join(normalizeOAuthScope(q.Get("scope")), " "), "Hosts": hosts})
 }
+func validOAuthScopes(raw string) bool {
+	for _, scope := range strings.Fields(raw) {
+		switch scope {
+		case "read", "write", "exec", "offline_access":
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 func normalizeOAuthScope(raw string) []string {
-	// AI/MCP connections must survive short-lived access-token expiry without
-	// forcing the user to authorize again. Always grant offline_access for this
-	// first-party agent flow; device restrictions still bound the grant.
-	return []string{"read", "write", "exec", "offline_access"}
+	requested := map[string]bool{}
+	for _, scope := range strings.Fields(raw) {
+		requested[scope] = true
+	}
+	if len(requested) == 0 {
+		requested["read"] = true
+	}
+	// Keep OAuth-only refresh permission separate from MCP tool capabilities.
+	result := make([]string, 0, 4)
+	for _, scope := range []string{"read", "write", "exec", "offline_access"} {
+		if requested[scope] {
+			result = append(result, scope)
+		}
+	}
+	return result
 }
 func containsString(items []string, v string) bool {
 	for _, x := range items {
@@ -546,9 +572,18 @@ func containsString(items []string, v string) bool {
 	}
 	return false
 }
-func oauthMCPScopes(_ []string) ([]string, error) {
-	// OAuth agent connections receive the complete read/write/exec capability set.
-	return normalizeMCPScopes([]string{"read", "write", "exec"})
+func oauthMCPScopes(scopes []string) ([]string, error) {
+	// offline_access controls refresh-token issuance; it is not an MCP tool scope.
+	mcpScopes := make([]string, 0, len(scopes))
+	for _, scope := range scopes {
+		if scope != "offline_access" {
+			mcpScopes = append(mcpScopes, scope)
+		}
+	}
+	if len(mcpScopes) == 0 {
+		return []string{}, nil
+	}
+	return normalizeMCPScopes(mcpScopes)
 }
 
 func writeOAuthTokenError(w http.ResponseWriter, status int, code, description string) {
