@@ -85,12 +85,10 @@ services:
       start_period: 20s
 
 volumes:
+  # Keep stable names so existing Production data remains mounted; Compose creates them on fresh hosts.
   production_pgdata:
-    external: true
     name: momken-terminal-production-pgdata
   preview_artifacts:
-    external: true
     name: momken-terminal-production-preview-artifacts
   ephemeral_downloads:
-    external: true
     name: momken-terminal-production-ephemeral-downloads
