@@ -1,0 +1,46 @@
+name: Go API tests
+
+on:
+  push:
+    branches: [security/p0-least-privilege]
+    paths:
+      - "services/api/**"
+      - ".github/workflows/go-api-tests.yml"
+  pull_request:
+    paths:
+      - "services/api/**"
+      - ".github/workflows/go-api-tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/api
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: services/api/go.mod
+          cache: true
+          cache-dependency-path: services/api/go.sum
+
+      - name: Verify formatting
+        run: |
+          test -z "$(gofmt -l .)"
+
+      - name: Run tests
+        run: go test ./...
+
+      - name: Run race detector
+        run: go test -race ./...
+
+      - name: Run vet
+        run: go vet ./...
