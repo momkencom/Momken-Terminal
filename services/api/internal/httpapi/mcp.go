@@ -627,11 +627,18 @@ func (h *Handler) createMCPToken(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "token name must be 1 to 80 characters")
 		return
 	}
-	// AI-agent connections are full-access by default: no path/command allowlists
-	// and no per-operation approvals. Host ownership remains enforced below.
-	paths := []string{}
-	commands := []string{}
-	scopes, err := normalizeMCPScopes([]string{"read", "write", "exec"})
+	// New tokens are read-only unless the creator explicitly requests more access.
+	paths, err := normalizeMCPPaths(input.AllowedPaths)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	commands, err := normalizeMCPCommands(input.AllowedCommands)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	scopes, err := normalizeMCPScopes(input.Scopes)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -660,7 +667,7 @@ func (h *Handler) createMCPToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	err = tx.QueryRowContext(r.Context(), `INSERT INTO mcp_tokens(user_id,name,token_hash,scopes,host_restrictions_enabled,path_restrictions_enabled,allowed_paths,command_restrictions_enabled,allowed_commands,require_approval) VALUES($1,$2,$3,$4,TRUE,FALSE,$5,FALSE,$6,FALSE) RETURNING id::text,name,array_to_json(scopes)::text,created_at`, userID, input.Name, hash[:], scopes, paths, commands).Scan(&item.ID, &item.Name, &scopesJSON, &item.CreatedAt)
+	err = tx.QueryRowContext(r.Context(), `INSERT INTO mcp_tokens(user_id,name,token_hash,scopes,host_restrictions_enabled,path_restrictions_enabled,allowed_paths,command_restrictions_enabled,allowed_commands,require_approval) VALUES($1,$2,$3,$4,TRUE,$7,$5,$8,$6,FALSE) RETURNING id::text,name,array_to_json(scopes)::text,created_at`, userID, input.Name, hash[:], scopes, paths, commands, len(paths) > 0, len(commands) > 0).Scan(&item.ID, &item.Name, &scopesJSON, &item.CreatedAt)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "could not create MCP token")
 		return
