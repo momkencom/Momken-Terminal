@@ -54,7 +54,7 @@ func (h *Handler) resolveJobSecretBindings(ctx context.Context, userID, hostID, 
 		if err != nil {
 			return nil, nil, errors.New("secret is unavailable or not owned by this user")
 		}
-		allowed := (scope == "global" && scopeRef == "") || (scope == "device" && scopeRef == hostID) || (scope == "environment" && scopeRef == "" && environment != "" && secretEnvironment == environment)
+		allowed := jobSecretScopeAllowed(scope, scopeRef, hostID, environment, secretEnvironment)
 		if !allowed || (secretEnvironment != "" && secretEnvironment != environment) || (expiresAt.Valid && !expiresAt.Time.After(nowUTC())) {
 			return nil, nil, errors.New("secret is not authorized for this device and environment")
 		}
@@ -66,6 +66,23 @@ func (h *Handler) resolveJobSecretBindings(ctx context.Context, userID, hostID, 
 		ids = append(ids, match[1])
 	}
 	return values, ids, nil
+}
+
+
+func jobSecretScopeAllowed(scope, scopeRef, hostID, environment, secretEnvironment string) bool {
+	if secretEnvironment != "" && secretEnvironment != environment {
+		return false
+	}
+	switch scope {
+	case "global":
+		return scopeRef == ""
+	case "device":
+		return hostID != "" && scopeRef == hostID
+	case "environment":
+		return scopeRef == "" && environment != "" && secretEnvironment == environment
+	default:
+		return false
+	}
 }
 
 func nowUTC() time.Time { return time.Now().UTC() }
