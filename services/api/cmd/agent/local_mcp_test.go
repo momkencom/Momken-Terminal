@@ -96,3 +96,42 @@ func TestLocalMCPAllowlistRejectsOutsidePathsAndSymlinkEscapes(t *testing.T) {
 	if _, err := resolveLocalMCPWorkingDirectory("", nil); err == nil { t.Fatal("empty working-directory allowlist was accepted") }
 	if got, err := resolveLocalMCPWorkingDirectory("", []string{work}); err != nil || got != work { t.Fatalf("default working directory should resolve to approved root: got %q, err %v", got, err) }
 }
+
+func TestLocalMCPRootsRequirePrivatePermissionsOnRootAndAncestors(t *testing.T) {
+	base := t.TempDir()
+	allowed := filepath.Join(base, "allowed")
+	if err := os.Mkdir(allowed, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := canonicalLocalMCPRoots([]string{allowed}); err != nil {
+		t.Fatalf("private root below sticky temp parent should be accepted: %v", err)
+	}
+
+	if err := os.Chmod(allowed, 0770); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := canonicalLocalMCPRoots([]string{allowed}); err == nil {
+		t.Fatal("group-writable allowlist root was accepted")
+	}
+	if err := os.Chmod(allowed, 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	parent := filepath.Join(base, "writable-parent")
+	if err := os.Mkdir(parent, 0700); err != nil {
+		t.Fatal(err)
+	}
+	child := filepath.Join(parent, "allowed")
+	if err := os.Mkdir(child, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(parent, 0777); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := canonicalLocalMCPRoots([]string{child}); err == nil {
+		t.Fatal("allowlist below a non-sticky world-writable parent was accepted")
+	}
+	if err := os.Chmod(parent, 0700); err != nil {
+		t.Fatal(err)
+	}
+}
