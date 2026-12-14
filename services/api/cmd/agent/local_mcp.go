@@ -136,6 +136,19 @@ func pathWithinLocalMCPRoots(path string, roots []string) bool {
 	return false
 }
 
+func validateLocalMCPFilePermissions(path string) error {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return errors.New("configured local MCP executable is not a regular file")
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	uid := uint32(os.Geteuid())
+	if !ok || (stat.Uid != 0 && stat.Uid != uid) || info.Mode().Perm()&0022 != 0 {
+		return errors.New("local MCP executable must be owned by root or the Agent user and not group- or world-writable")
+	}
+	return nil
+}
+
 func resolveLocalMCPExecutable(path string, roots []string) (string, error) {
 	canonicalRoots, err := canonicalLocalMCPRoots(roots)
 	if err != nil { return "", err }
@@ -144,6 +157,8 @@ func resolveLocalMCPExecutable(path string, roots []string) (string, error) {
 	info, err := os.Stat(resolved)
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 { return "", errors.New("configured local MCP executable is not a regular executable file") }
 	if !pathWithinLocalMCPRoots(resolved, canonicalRoots) { return "", errors.New("local MCP executable is outside approved roots") }
+	if err := validateLocalMCPRootPermissions(filepath.Dir(resolved)); err != nil { return "", err }
+	if err := validateLocalMCPFilePermissions(resolved); err != nil { return "", err }
 	switch strings.ToLower(filepath.Base(resolved)) {
 	case "sh", "bash", "dash", "zsh", "fish", "csh", "tcsh", "cmd.exe", "powershell.exe", "pwsh":
 		return "", errors.New("shell executables are not allowed")
@@ -160,6 +175,7 @@ func resolveLocalMCPWorkingDirectory(path string, roots []string) (string, error
 	info, err := os.Stat(resolved)
 	if err != nil || !info.IsDir() { return "", errors.New("configured local MCP working directory is unavailable") }
 	if !pathWithinLocalMCPRoots(resolved, canonicalRoots) { return "", errors.New("local MCP working directory is outside approved roots") }
+	if err := validateLocalMCPRootPermissions(resolved); err != nil { return "", err }
 	return resolved, nil
 }
 
