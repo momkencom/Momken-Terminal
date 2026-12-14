@@ -24,9 +24,11 @@ path-relative containment (not string-prefix matching). A missing or empty allow
 denies execution. If a task omits its working directory, the first configured working
 root is used.
 
-The Agent enforces POSIX ownership and mode-bit checks on each allowlist root and
-ancestor: each component must be owned by root or the Agent's effective user, and
-group/other write bits are rejected. Sticky writable parents (such as /tmp) are
+The Agent enforces POSIX ownership and mode-bit checks on allowlist roots, every
+ancestor, and every directory between an approved root and the requested path. The
+executable file itself must also be owned by root or the Agent's effective user and
+must not be group/other writable. Each directory component must be owned by root or
+the Agent's effective user, and group/other write bits are rejected. Sticky writable parents (such as /tmp) are
 permitted because the sticky bit prevents untrusted users from replacing another
 user's child directory. Filesystem ACLs and mount-level policy are not represented by
 ordinary mode bits; operators must ensure those controls do not grant untrusted write
