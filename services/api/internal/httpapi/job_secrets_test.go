@@ -39,3 +39,36 @@ func TestRedactSecretValues(t *testing.T) {
 		t.Fatalf("redactSecretValues() = %q", got)
 	}
 }
+
+func TestJobSecretScopeAllowed(t *testing.T) {
+	cases := []struct {
+		name              string
+		scope             string
+		scopeRef          string
+		hostID            string
+		environment       string
+		secretEnvironment string
+		want              bool
+	}{
+		{"global without reference", "global", "", "host-a", "production", "", true},
+		{"global rejects reference", "global", "host-a", "host-a", "production", "", false},
+		{"device exact host", "device", "host-a", "host-a", "production", "", true},
+		{"device rejects other host", "device", "host-a", "host-b", "production", "", false},
+		{"device rejects empty host", "device", "host-a", "", "production", "", false},
+		{"environment exact match", "environment", "", "host-a", "production", "production", true},
+		{"environment mismatch", "environment", "", "host-a", "staging", "production", false},
+		{"environment requires job environment", "environment", "", "host-a", "", "production", false},
+		{"environment rejects scoped reference", "environment", "project-a", "host-a", "production", "production", false},
+		{"global rejects mismatched secret environment", "global", "", "host-a", "staging", "production", false},
+		{"project scope rejected", "project", "project-a", "host-a", "production", "", false},
+		{"job scope rejected", "job", "job-a", "host-a", "production", "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := jobSecretScopeAllowed(tc.scope, tc.scopeRef, tc.hostID, tc.environment, tc.secretEnvironment)
+			if got != tc.want {
+				t.Fatalf("jobSecretScopeAllowed() = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
