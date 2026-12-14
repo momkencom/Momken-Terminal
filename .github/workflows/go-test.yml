@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - feat/local-mcp-servers
+      - security/device-agent-local-mcp-allowlists
   pull_request:
     paths:
       - "services/api/**"
