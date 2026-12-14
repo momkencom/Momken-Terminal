@@ -85,24 +85,66 @@ func (w *localMCPStderr) Write(p []byte) (int,error) {
 	return len(p),nil
 }
 
-func executeLocalMCPTask(parent context.Context, c command, p localMCPTaskPayload) result {
+func canonicalLocalMCPRoots(roots []string) ([]string, error) {
+	if len(roots) == 0 { return nil, errors.New("local MCP allowlists are not configured") }
+	canonical := make([]string, 0, len(roots))
+	for _, root := range roots {
+		if !filepath.IsAbs(root) || filepath.Clean(root) != root { return nil, errors.New("local MCP allowlist roots must be absolute clean paths") }
+		resolved, err := filepath.EvalSymlinks(root)
+		if err != nil { return nil, errors.New("local MCP allowlist root is unavailable") }
+		info, err := os.Stat(resolved)
+		if err != nil || !info.IsDir() || resolved == string(filepath.Separator) { return nil, errors.New("local MCP allowlist root must be a non-root directory") }
+		canonical = append(canonical, resolved)
+	}
+	return canonical, nil
+}
+
+func pathWithinLocalMCPRoots(path string, roots []string) bool {
+	for _, root := range roots {
+		rel, err := filepath.Rel(root, path)
+		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) { return true }
+	}
+	return false
+}
+
+func resolveLocalMCPExecutable(path string, roots []string) (string, error) {
+	canonicalRoots, err := canonicalLocalMCPRoots(roots)
+	if err != nil { return "", err }
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil { return "", errors.New("configured local MCP executable is unavailable") }
+	info, err := os.Stat(resolved)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 { return "", errors.New("configured local MCP executable is not a regular executable file") }
+	if !pathWithinLocalMCPRoots(resolved, canonicalRoots) { return "", errors.New("local MCP executable is outside approved roots") }
+	switch strings.ToLower(filepath.Base(resolved)) {
+	case "sh", "bash", "dash", "zsh", "fish", "csh", "tcsh", "cmd.exe", "powershell.exe", "pwsh":
+		return "", errors.New("shell executables are not allowed")
+	}
+	return resolved, nil
+}
+
+func resolveLocalMCPWorkingDirectory(path string, roots []string) (string, error) {
+	canonicalRoots, err := canonicalLocalMCPRoots(roots)
+	if err != nil { return "", err }
+	if path == "" { return canonicalRoots[0], nil }
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil { return "", errors.New("configured local MCP working directory is unavailable") }
+	info, err := os.Stat(resolved)
+	if err != nil || !info.IsDir() { return "", errors.New("configured local MCP working directory is unavailable") }
+	if !pathWithinLocalMCPRoots(resolved, canonicalRoots) { return "", errors.New("local MCP working directory is outside approved roots") }
+	return resolved, nil
+}
+
+func executeLocalMCPTask(parent context.Context, c command, p localMCPTaskPayload, cfg config) result {
 	out := result{ID:c.ID,ExitCode:-1}
 	if err := validateLocalMCPTask(p); err != nil { out.Error=err.Error(); return out }
 	seconds := c.TimeoutSeconds
 	if seconds < 1 || seconds > 30 { seconds = 30 }
-	resolved,resolveErr:=filepath.EvalSymlinks(p.Command)
-	if resolveErr!=nil { out.Error="configured local MCP executable is unavailable"; return out }
-	info,statErr:=os.Stat(resolved)
-	if statErr!=nil || !info.Mode().IsRegular() || info.Mode().Perm()&0111==0 { out.Error="configured local MCP executable is not a regular executable file"; return out }
-	switch strings.ToLower(filepath.Base(resolved)) {
-	case "sh","bash","dash","zsh","fish","csh","tcsh","cmd.exe","powershell.exe","pwsh":
-		out.Error="shell executables are not allowed"; return out
-	}
-	p.Command=resolved
-	if p.WorkingDirectory!="" {
-		cwdInfo,cwdErr:=os.Stat(p.WorkingDirectory)
-		if cwdErr!=nil || !cwdInfo.IsDir() { out.Error="configured local MCP working directory is unavailable"; return out }
-	}
+	resolved, resolveErr := resolveLocalMCPExecutable(p.Command, cfg.LocalMCPExecutableRoots)
+	if resolveErr != nil { out.Error = resolveErr.Error(); return out }
+	p.Command = resolved
+	workingDirectory, cwdErr := resolveLocalMCPWorkingDirectory(p.WorkingDirectory, cfg.LocalMCPWorkingDirectoryRoots)
+	if cwdErr != nil { out.Error = cwdErr.Error(); return out }
+	p.WorkingDirectory = workingDirectory
 	ctx,cancel := context.WithTimeout(parent,time.Duration(seconds)*time.Second)
 	defer cancel()
 	proc := exec.CommandContext(ctx,p.Command,p.Args...)
