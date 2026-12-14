@@ -143,7 +143,10 @@ func TestLocalMCPRejectsWritableNestedPathsAndExecutables(t *testing.T) {
 		t.Fatal(err)
 	}
 	writableDir := filepath.Join(root, "nested")
-	if err := os.Mkdir(writableDir, 0777); err != nil {
+	if err := os.Mkdir(writableDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(writableDir, 0777); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := resolveLocalMCPWorkingDirectory(writableDir, []string{root}); err == nil {
@@ -155,7 +158,10 @@ func TestLocalMCPRejectsWritableNestedPathsAndExecutables(t *testing.T) {
 		t.Fatal(err)
 	}
 	writableExecutable := filepath.Join(root, "writable-helper")
-	if err := os.WriteFile(writableExecutable, binary, 0777); err != nil {
+	if err := os.WriteFile(writableExecutable, binary, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(writableExecutable, 0777); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := resolveLocalMCPExecutable(writableExecutable, []string{root}); err == nil {
