@@ -135,3 +135,30 @@ func TestLocalMCPRootsRequirePrivatePermissionsOnRootAndAncestors(t *testing.T) 
 		t.Fatal(err)
 	}
 }
+
+func TestLocalMCPRejectsWritableNestedPathsAndExecutables(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "approved")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	writableDir := filepath.Join(root, "nested")
+	if err := os.Mkdir(writableDir, 0777); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resolveLocalMCPWorkingDirectory(writableDir, []string{root}); err == nil {
+		t.Fatal("working directory with an untrusted-writable nested component was accepted")
+	}
+
+	binary, err := os.ReadFile(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	writableExecutable := filepath.Join(root, "writable-helper")
+	if err := os.WriteFile(writableExecutable, binary, 0777); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resolveLocalMCPExecutable(writableExecutable, []string{root}); err == nil {
+		t.Fatal("group/world-writable executable was accepted")
+	}
+}
