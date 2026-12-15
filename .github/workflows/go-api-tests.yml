@@ -44,9 +44,11 @@ jobs:
             exit 0
           fi
           mapfile -t files <<< "$changed_go_files"
-          gofmt -w "${files[@]}"
-          if ! git diff --quiet -- "${files[@]}"; then
-            echo "Changed Go files required gofmt; normalized them in the CI workspace."
+          unformatted="$(gofmt -l "${files[@]}")"
+          if [ -n "$unformatted" ]; then
+            echo "The following Go files are not gofmt-formatted:"
+            printf '%s\\n' "$unformatted"
+            exit 1
           fi
 
       - name: Run tests
@@ -69,8 +71,8 @@ jobs:
         run: |
           cd ../..
           sha256sum dist/agent/momken-terminal-agent-linux-* > dist/agent/SHA256SUMS
-          printf 'commit=%s\n' "$GITHUB_SHA" > dist/agent/BUILD-METADATA.txt
-          printf 'go_version=%s\n' "$(go version)" >> dist/agent/BUILD-METADATA.txt
+          printf 'commit=%s\\n' "$GITHUB_SHA" > dist/agent/BUILD-METADATA.txt
+          printf 'go_version=%s\\n' "$(go version)" >> dist/agent/BUILD-METADATA.txt
 
       - name: Upload Linux Agent artifacts
         uses: actions/upload-artifact@v4
