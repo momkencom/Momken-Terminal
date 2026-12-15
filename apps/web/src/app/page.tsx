@@ -428,9 +428,12 @@ export default function Home() {
       const deepLinkedSection = getWorkspaceSectionFromURL(window.location.pathname, window.location.search);
       setSection(deepLinkedSection ?? "connect");
     };
-    syncSectionFromURL();
+    const timer = window.setTimeout(syncSectionFromURL, 0);
     window.addEventListener("popstate", syncSectionFromURL);
-    return () => window.removeEventListener("popstate", syncSectionFromURL);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("popstate", syncSectionFromURL);
+    };
   }, []);
 
   useEffect(() => {
