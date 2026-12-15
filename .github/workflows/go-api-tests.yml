@@ -60,5 +60,22 @@ jobs:
 
       - name: Build Linux Agent binaries
         run: |
-          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o /tmp/momken-terminal-agent-linux-amd64 ./cmd/agent
-          GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o /tmp/momken-terminal-agent-linux-arm64 ./cmd/agent
+          mkdir -p ../../dist/agent
+          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o ../../dist/agent/momken-terminal-agent-linux-amd64 ./cmd/agent
+          GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o ../../dist/agent/momken-terminal-agent-linux-arm64 ./cmd/agent
+
+      - name: Create artifact checksums and build metadata
+        shell: bash
+        run: |
+          cd ../..
+          sha256sum dist/agent/momken-terminal-agent-linux-* > dist/agent/SHA256SUMS
+          printf 'commit=%s\n' "$GITHUB_SHA" > dist/agent/BUILD-METADATA.txt
+          printf 'go_version=%s\n' "$(go version)" >> dist/agent/BUILD-METADATA.txt
+
+      - name: Upload Linux Agent artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: momken-terminal-agent-${{ github.sha }}
+          path: dist/agent/
+          if-no-files-found: error
+          retention-days: 7
