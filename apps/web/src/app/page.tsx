@@ -33,7 +33,6 @@ import { getProfileDisplayName, getProfileInitials } from "@/lib/profile";
 import { shouldShowSunIcon, useHydrated } from "@/lib/theme-hydration";
 import {
   filterWorkspaceItems,
-  getWorkspaceSectionFromSearch,
   getWorkspaceSectionFromURL,
   workspaceRouteBySection,
   getWorkspaceItem,
