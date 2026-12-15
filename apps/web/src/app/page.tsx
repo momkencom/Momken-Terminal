@@ -523,6 +523,32 @@ export default function Home() {
       section,
     )?.label ?? t.overview;
 
+  const currentDescription: Record<Section, string> = locale === "ar"
+    ? {
+        connect: "اربط جهازاً عبر Connector Agent، وتابع حالة التسجيل والاتصال من مكان واحد.",
+        hosts: t.hostDescription,
+        agents: "إدارة وصول MCP والتكاملات المحلية وصلاحيات الأدوات المتاحة للوكلاء.",
+        device: "حالة الجهاز المحدد وموارده وقنوات الاتصال المتاحة.",
+        docker: "استعراض الحاويات وخدماتها وإجراءات التشغيل المصرّح بها.",
+        databases: "استعراض خدمات قواعد البيانات المكتشفة عبر الحاويات؛ لا تتضمن هذه الصفحة محرر SQL.",
+        processes: "قائمة قراءة فقط للعمليات النشطة على الجهاز المحدد.",
+        secrets: "إدارة الأسرار مركزياً مع إظهار البيانات الوصفية دون كشف القيم المخزنة.",
+        environment: "تنظيم متغيرات البيئة وربطها بنطاق الاستخدام المصرّح به.",
+        settings: "إعدادات الحساب والبريد والتطبيقات المتصلة.",
+      }
+    : {
+        connect: "Enroll a device with Connector Agent and track registration and connectivity in one place.",
+        hosts: t.hostDescription,
+        agents: "Manage MCP access, local integrations and the tool permissions available to agents.",
+        device: "Review the selected device, its resources and available connection channels.",
+        docker: "Inspect containers and services, and perform explicitly authorized lifecycle actions.",
+        databases: "Review database services discovered through containers; this is not a SQL editor.",
+        processes: "A read-only inventory of active processes on the selected device.",
+        secrets: "Manage secrets centrally while keeping stored values write-only in the interface.",
+        environment: "Organize environment variables and bind them to their authorized scope.",
+        settings: "Manage account, email delivery and connected application settings.",
+      };
+
   async function saveHost(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSavingHost(true);
@@ -914,7 +940,7 @@ export default function Home() {
             <WorkspacePageHeader
               eyebrow="Momken Terminal"
               title={currentTitle}
-              description={section === "hosts" ? t.hostDescription : currentTitle}
+              description={currentDescription}
               statusLabel={apiOnline ? t.online : t.offline}
               status={apiOnline ? "online" : "offline"}
             />
