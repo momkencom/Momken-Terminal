@@ -943,7 +943,7 @@ export default function Home() {
             <WorkspacePageHeader
               eyebrow="Momken Terminal"
               title={currentTitle}
-              description={currentDescription}
+              description={currentDescription[section]}
               statusLabel={apiOnline ? t.online : t.offline}
               status={apiOnline ? "online" : "offline"}
             />
