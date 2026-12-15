@@ -34,6 +34,8 @@ import { shouldShowSunIcon, useHydrated } from "@/lib/theme-hydration";
 import {
   filterWorkspaceItems,
   getWorkspaceSectionFromSearch,
+  getWorkspaceSectionFromURL,
+  workspaceRouteBySection,
   getWorkspaceItem,
   primaryWorkspaceSections,
 } from "@/lib/workspace-navigation";
@@ -424,7 +426,7 @@ export default function Home() {
 
   useEffect(() => {
     const syncSectionFromURL = () => {
-      const deepLinkedSection = getWorkspaceSectionFromSearch(window.location.search);
+      const deepLinkedSection = getWorkspaceSectionFromURL(window.location.pathname, window.location.search);
       setSection(deepLinkedSection ?? "connect");
     };
     syncSectionFromURL();
@@ -662,7 +664,8 @@ export default function Home() {
 
   function navigate(next: Section) {
     const url = new URL(window.location.href);
-    url.searchParams.set("section", next);
+    url.pathname = workspaceRouteBySection[next];
+    url.search = "";
     window.history.pushState({ section: next }, "", url);
     setSection(next);
     setQuery("");
