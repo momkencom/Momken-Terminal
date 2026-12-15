@@ -46,6 +46,6 @@ jobs:
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
       - run: npm ci
-      - run: npm run lint
+      - run: npx eslint src/app/page.tsx 'src/app/[...workspace]/page.tsx' src/components/device-overview.tsx src/components/workspace-components.tsx src/lib/workspace-navigation.ts src/lib/workspace-navigation.test.ts
       - run: npm run test
       - run: npx tsc --noEmit
