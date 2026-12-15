@@ -68,7 +68,6 @@ func (h *Handler) resolveJobSecretBindings(ctx context.Context, userID, hostID, 
 	return values, ids, nil
 }
 
-
 func jobSecretScopeAllowed(scope, scopeRef, hostID, environment, secretEnvironment string) bool {
 	if secretEnvironment != "" && secretEnvironment != environment {
 		return false
