@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import {
   filterWorkspaceItems,
   getWorkspaceSectionFromSearch,
+  getWorkspaceSectionFromURL,
+  workspaceRouteBySection,
   getWorkspaceItem,
 } from "./workspace-navigation.ts";
 
@@ -54,4 +56,18 @@ test("secrets and environment are valid deep-linked workspace destinations", asy
   assert.equal(primaryWorkspaceSections.includes("environment" as never), true);
   assert.equal(getWorkspaceSectionFromSearch("?section=secrets"), "secrets");
   assert.equal(getWorkspaceSectionFromSearch("?section=environment"), "environment");
+});
+
+test("workspace destinations have stable shareable paths", () => {
+  assert.equal(workspaceRouteBySection.hosts, "/devices");
+  assert.equal(workspaceRouteBySection.secrets, "/security/secrets");
+  assert.equal(workspaceRouteBySection.docker, "/operations/docker");
+  assert.equal(getWorkspaceSectionFromURL("/devices", ""), "hosts");
+  assert.equal(getWorkspaceSectionFromURL("/security/environment", ""), "environment");
+  assert.equal(getWorkspaceSectionFromURL("/operations/processes", ""), "processes");
+});
+
+test("query deep links take precedence and unknown paths are ignored", () => {
+  assert.equal(getWorkspaceSectionFromURL("/", "?section=agents"), "agents");
+  assert.equal(getWorkspaceSectionFromURL("/unknown", ""), undefined);
 });
