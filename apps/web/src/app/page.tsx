@@ -27,6 +27,7 @@ import { AgentManager } from "@/components/agent-manager";
 import { DeviceOverview } from "@/components/device-overview";
 import { DeviceOperations } from "@/components/device-operations";
 import { SecretsManager } from "@/components/secrets-manager";
+import { WorkspacePageHeader } from "@/components/workspace-components";
 import { isApiReachable } from "@/lib/api-health";
 import { getProfileDisplayName, getProfileInitials } from "@/lib/profile";
 import { shouldShowSunIcon, useHydrated } from "@/lib/theme-hydration";
@@ -422,11 +423,13 @@ export default function Home() {
   const isRTL = locale === "ar";
 
   useEffect(() => {
-    const timer = window.setTimeout(() => {
+    const syncSectionFromURL = () => {
       const deepLinkedSection = getWorkspaceSectionFromSearch(window.location.search);
-      if (deepLinkedSection) setSection(deepLinkedSection);
-    }, 0);
-    return () => window.clearTimeout(timer);
+      setSection(deepLinkedSection ?? "connect");
+    };
+    syncSectionFromURL();
+    window.addEventListener("popstate", syncSectionFromURL);
+    return () => window.removeEventListener("popstate", syncSectionFromURL);
   }, []);
 
   useEffect(() => {
@@ -658,6 +661,9 @@ export default function Home() {
 
 
   function navigate(next: Section) {
+    const url = new URL(window.location.href);
+    url.searchParams.set("section", next);
+    window.history.pushState({ section: next }, "", url);
     setSection(next);
     setQuery("");
   }
@@ -903,27 +909,13 @@ export default function Home() {
           </header>
 
           <main className="mx-auto flex w-full max-w-[1680px] flex-1 flex-col gap-5 px-3 py-5 pb-28 sm:gap-6 sm:px-5 sm:py-6 md:pb-8 lg:px-8 lg:py-8">
-            <section className="flex flex-col justify-between gap-4 rounded-2xl border bg-card p-4 shadow-sm shadow-foreground/[0.025] sm:p-5 lg:flex-row lg:items-end lg:p-6">
-              <div className="min-w-0 space-y-2.5">
-                <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                  <span className={`size-2 rounded-full ${apiOnline ? "bg-emerald-500" : "bg-amber-500"}`} />
-                  <span>{t.local}</span>
-                  <Badge variant={apiOnline ? "secondary" : "outline"} className="font-normal">
-                    {apiOnline ? t.online : t.offline}
-                  </Badge>
-                  <span className="text-border">/</span>
-                  <span>Momken Terminal</span>
-                </div>
-                <h1 className="text-2xl font-bold tracking-tight sm:text-3xl lg:text-[2rem]">
-                  {currentTitle}
-                </h1>
-                <p className="max-w-2xl text-sm leading-6 text-muted-foreground">
-                  {section === "hosts" ? t.hostDescription : currentTitle}
-                </p>
-              </div>
-              <div className="flex w-full flex-wrap gap-2 lg:w-auto lg:shrink-0">
-              </div>
-            </section>
+            <WorkspacePageHeader
+              eyebrow="Momken Terminal"
+              title={currentTitle}
+              description={section === "hosts" ? t.hostDescription : currentTitle}
+              statusLabel={apiOnline ? t.online : t.offline}
+              status={apiOnline ? "online" : "offline"}
+            />
 
             {section === "hosts" ? (
               <div className="space-y-6">
