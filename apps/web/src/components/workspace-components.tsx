@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
 
 type WorkspacePageHeaderProps = {
   eyebrow: string;
@@ -66,7 +67,7 @@ export function WorkspaceStatCard({
       </CardHeader>
       <CardContent className="px-4">
         <div className="min-h-8 text-2xl font-semibold tracking-tight tabular-nums">
-          {loading ? <span aria-label="Loading" className="inline-block h-7 w-14 animate-pulse rounded-md bg-muted" /> : value}
+          {loading ? <Skeleton className="h-7 w-14" /> : value}
         </div>
         <p className="mt-1 text-xs leading-5 text-muted-foreground">{detail}</p>
       </CardContent>
