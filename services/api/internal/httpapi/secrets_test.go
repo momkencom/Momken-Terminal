@@ -25,6 +25,9 @@ func TestValidateSecretInputRequiresSafeNameAndSupportedScope(t *testing.T) {
 		{"empty value", func(v *secretInput) { v.Value = "" }},
 		{"unsupported type", func(v *secretInput) { v.Type = "unknown" }},
 		{"unsupported scope", func(v *secretInput) { v.Scope = "everyone" }},
+		{"unsupported project scope", func(v *secretInput) { v.Scope = "project" }},
+		{"unsupported job scope", func(v *secretInput) { v.Scope = "job" }},
+		{"device scope without reference", func(v *secretInput) { v.Scope = "device"; v.ScopeRef = "" }},
 		{"unsupported environment", func(v *secretInput) { v.Environment = "production;drop" }},
 	}
 	for _, tc := range cases {

@@ -15,7 +15,7 @@ import (
 
 var secretNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]{0,127}$`)
 var supportedSecretTypes = map[string]bool{"api_key": true, "password": true, "ssh_key": true, "connection_string": true, "certificate": true, "encryption_key": true, "json": true, "token": true, "env": true}
-var supportedSecretScopes = map[string]bool{"global": true, "project": true, "environment": true, "device": true, "job": true}
+var supportedSecretScopes = map[string]bool{"global": true, "environment": true, "device": true}
 var supportedSecretEnvironments = map[string]bool{"": true, "development": true, "staging": true, "production": true}
 
 type secretInput struct {
@@ -60,6 +60,9 @@ func validateSecretInput(input secretInput) error {
 	}
 	if input.Scope == "environment" && input.Environment == "" {
 		return errors.New("environment is required for environment-scoped secrets")
+	}
+	if input.Scope == "device" && strings.TrimSpace(input.ScopeRef) == "" {
+		return errors.New("scope_ref is required for device-scoped secrets")
 	}
 	if len(input.Description) > 500 || len(input.ScopeRef) > 200 {
 		return errors.New("secret metadata is too long")
