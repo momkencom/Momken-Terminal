@@ -20,6 +20,7 @@ func TestAllMCPReadWriteToolsAdvertiseTheirRequiredScopes(t *testing.T) {
 		"ssh_keys_list": "read", "ssh_config_parse": "read", "ssh_config_export": "read", "host_security_events": "read",
 		"host_key_probe": "read", "host_key_history": "read", "audit_events_list": "read", "mcp_approval_status": "read",
 		"compose_preview_list": "read", "compose_preview_render": "read", "compose_preview_audit": "read",
+		"local_mcp_servers_list": "read", "local_mcp_server_tools_list": "read",
 		"upload_file": "write", "write_file": "write", "sftp_write": "write", "sftp_delete": "write",
 		"sftp_rename": "write", "sftp_mkdir": "write", "ssh_keys_create": "write", "ssh_key_delete": "write",
 		"ssh_key_install": "write", "host_key_trust": "write", "host_key_untrust": "write", "agent_enrollment_create": "write",
@@ -28,7 +29,7 @@ func TestAllMCPReadWriteToolsAdvertiseTheirRequiredScopes(t *testing.T) {
 		"systemd_service_action": "exec", "job_start": "exec", "job_stop": "exec", "session_open": "exec",
 		"session_exec": "exec", "session_close": "exec", "terminal_session_open": "exec", "terminal_session_write": "exec",
 		"terminal_session_resize": "exec", "terminal_session_close": "exec", "terminal_tunnel_create": "exec",
-		"terminal_tunnel_close": "exec",
+		"terminal_tunnel_close": "exec", "local_mcp_tool_call": "exec", "local_mcp_server_tools_refresh": "exec",
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()

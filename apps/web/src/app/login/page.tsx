@@ -1,6 +1,7 @@
 "use client";
 
 import { type FormEvent, useEffect, useState } from "react";
+import Link from "next/link";
 import { Eye, EyeOff, ShieldCheck, TerminalSquare } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -205,9 +206,9 @@ export default function LoginPage() {
             جلسة آمنة · بيانات اعتماد مشفّرة · وصول محكوم الصلاحيات
           </p>
           {registrationEnabled && (
-            <a href="/register" className="text-sm text-primary underline-offset-4 hover:underline">
+            <Link href="/register" className="text-sm text-primary underline-offset-4 hover:underline">
               ليس لديك حساب؟ إنشاء حساب جديد
-            </a>
+            </Link>
           )}
         </CardFooter>
       </Card>

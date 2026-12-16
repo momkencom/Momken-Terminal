@@ -69,7 +69,6 @@ func TestNormalizeOAuthScopeDefaultsToReadOnly(t *testing.T) {
 		t.Fatalf("empty OAuth scope must default to read-only, got %v", got)
 	}
 }
-
 func TestNormalizeOAuthScopePreservesRequestedCapabilities(t *testing.T) {
 	got := normalizeOAuthScope("read offline_access")
 	if len(got) != 2 || !containsString(got, "read") || !containsString(got, "offline_access") || containsString(got, "write") || containsString(got, "exec") {
@@ -97,7 +96,6 @@ func TestOAuthMCPScopesDoNotEscalateRequestedCapabilities(t *testing.T) {
 		t.Fatalf("refresh-only OAuth grant must not receive MCP tool access: %v, %v", got, err)
 	}
 }
-
 func TestOAuthRegisterInputAcceptsStandardDynamicRegistrationMetadata(t *testing.T) {
 	payload := `{"client_name":"ChatGPT","redirect_uris":["https://chatgpt.com/oauth/callback"],"token_endpoint_auth_method":"none","grant_types":["authorization_code","refresh_token"],"response_types":["code"],"application_type":"web","scope":"read offline_access","client_uri":"https://chatgpt.com"}`
 	var input oauthRegisterInput
