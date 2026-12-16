@@ -3761,19 +3761,10 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 			return nil,nil,errors.New("unsupported local MCP target")
 		}
 		if err!=nil { return nil,nil,err }
-		var discovered struct { Tools []struct { Name string `json:"name"`; Description string `json:"description"`; InputSchema json.RawMessage `json:"inputSchema"` } `json:"tools"` }
+		var discovered struct { Tools []localMCPDiscoveredTool `json:"tools"` }
 		if err:=json.Unmarshal([]byte(output),&discovered); err!=nil { return nil,nil,errors.New("Agent returned an invalid local MCP tools catalog") }
 		if len(discovered.Tools)>100 { return nil,nil,errors.New("local MCP server exposed more than 100 tools") }
-		for _,tool:=range discovered.Tools {
-			if strings.TrimSpace(tool.Name)=="" || len(tool.Name)>256 || len(tool.Description)>4096 || len(tool.InputSchema)>64<<10 {
-				return nil,nil,errors.New("local MCP tool metadata exceeds allowed limits")
-			}
-			var schema any
-			if len(tool.InputSchema)==0 { schema=map[string]any{"type":"object"} } else if err:=json.Unmarshal(tool.InputSchema,&schema); err!=nil { return nil,nil,errors.New("local MCP tool schema is invalid") }
-			schemaJSON,_:=json.Marshal(schema)
-			_,err:=h.db.ExecContext(ctx,`INSERT INTO local_mcp_server_tools(server_id,tool_name,tool_description,input_schema,enabled,discovered_at) VALUES($1,$2,$3,$4::jsonb,FALSE,now()) ON CONFLICT(server_id,tool_name) DO UPDATE SET tool_description=EXCLUDED.tool_description,input_schema=EXCLUDED.input_schema,discovered_at=now()`,in.ServerID,tool.Name,tool.Description,string(schemaJSON))
-			if err!=nil { return nil,nil,err }
-		}
+		if err:=h.replaceLocalMCPToolCatalog(ctx,in.ServerID,discovered.Tools); err!=nil { return nil,nil,errors.New("could not atomically update discovered local MCP tools") }
 		audit(ctx,"local_mcp_server_tools_refresh",hostID,map[string]any{"server_id":in.ServerID,"discovered_count":len(discovered.Tools)})
 		return nil,map[string]any{"server_id":in.ServerID,"discovered_count":len(discovered.Tools),"tools_require_owner_allowlist":true},nil
 	})
