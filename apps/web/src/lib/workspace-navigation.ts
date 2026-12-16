@@ -32,3 +32,25 @@ export function getWorkspaceSectionFromSearch(search: string): WorkspaceSection 
   const candidate = new URLSearchParams(search).get("section");
   return primaryWorkspaceSections.find((section) => section === candidate);
 }
+
+export const workspaceRouteBySection: Record<WorkspaceSection, string> = {
+  connect: "/connect",
+  hosts: "/devices",
+  agents: "/agents",
+  device: "/operations/device",
+  docker: "/operations/docker",
+  databases: "/operations/databases",
+  processes: "/operations/processes",
+  secrets: "/security/secrets",
+  environment: "/security/environment",
+  settings: "/settings",
+};
+
+export function getWorkspaceSectionFromURL(
+  pathname: string,
+  search: string,
+): WorkspaceSection | undefined {
+  const fromSearch = getWorkspaceSectionFromSearch(search);
+  if (fromSearch) return fromSearch;
+  return (Object.entries(workspaceRouteBySection).find(([, path]) => path === pathname)?.[0] as WorkspaceSection | undefined);
+}
