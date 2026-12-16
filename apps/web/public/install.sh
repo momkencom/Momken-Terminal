@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-SERVER_URL="https://terminal.momken.com"
+# This deployment serves the production control plane at terminal.barakani.com.
+SERVER_URL="${MOMKEN_TERMINAL_SERVER_URL:-https://terminal.barakani.com}"
 TOKEN=""
 INSTANCE=""
 DRY_RUN=0
@@ -45,7 +46,7 @@ case "$INSTANCE" in
   "")
     case "$SERVER_HOST" in
       dev.terminal.momken.com|localhost|127.0.0.1) INSTANCE="development" ;;
-      terminal.momken.com) INSTANCE="production" ;;
+      terminal.momken.com|terminal.barakani.com) INSTANCE="production" ;;
       *) echo "Unknown server host; pass --instance development or production" >&2; exit 2 ;;
     esac
     ;;
@@ -53,7 +54,7 @@ case "$INSTANCE" in
 esac
 
 case "$SERVER_HOST:$INSTANCE" in
-  dev.terminal.momken.com:production|terminal.momken.com:development)
+  dev.terminal.momken.com:production|terminal.momken.com:development|terminal.barakani.com:development)
     echo "The selected instance does not match the Terminal server hostname" >&2
     exit 2
     ;;
