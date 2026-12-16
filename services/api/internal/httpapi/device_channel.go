@@ -21,7 +21,7 @@ const (
 	CapabilityDockerManagement    DeviceCapability = "docker.manage"
 	CapabilityServiceManagement   DeviceCapability = "service.manage"
 	CapabilitySSHTunnel           DeviceCapability = "ssh.tunnel"
-	CapabilityLocalMCP             DeviceCapability = "local_mcp.execute"
+	CapabilityLocalMCP            DeviceCapability = "local_mcp.execute"
 )
 
 var agentCapabilityRegistry = map[DeviceCapability]struct{}{
@@ -33,7 +33,7 @@ var agentCapabilityRegistry = map[DeviceCapability]struct{}{
 	CapabilitySystemMonitoring:    {},
 	CapabilityDockerManagement:    {},
 	CapabilityServiceManagement:   {},
-	CapabilityLocalMCP:             {},
+	CapabilityLocalMCP:            {},
 }
 
 var sshCapabilityRegistry = map[DeviceCapability]struct{}{

@@ -48,10 +48,18 @@ func TestDecryptRejectsTamperedCiphertext(t *testing.T) {
 func TestDecryptBytesReturnsCallerOwnedPlaintext(t *testing.T) {
 	key := make([]byte, 32)
 	sealed, err := Encrypt(key, "argv secret")
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	plain, err := DecryptBytes(key, sealed)
-	if err != nil { t.Fatal(err) }
-	if string(plain) != "argv secret" { t.Fatalf("got %q", plain) }
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(plain) != "argv secret" {
+		t.Fatalf("got %q", plain)
+	}
 	clear(plain)
-	if string(plain) == "argv secret" { t.Fatal("plaintext buffer was not cleared") }
+	if string(plain) == "argv secret" {
+		t.Fatal("plaintext buffer was not cleared")
+	}
 }
