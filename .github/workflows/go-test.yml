@@ -8,6 +8,7 @@ on:
   pull_request:
     paths:
       - "services/api/**"
+      - "apps/web/**"
       - ".github/workflows/go-test.yml"
 
 permissions:
@@ -45,6 +46,6 @@ jobs:
           cache: npm
           cache-dependency-path: apps/web/package-lock.json
       - run: npm ci
-      - run: npx eslint src/components/local-mcp-manager.tsx src/app/page.tsx
+      - run: npm run lint
       - run: npm run test
       - run: npx tsc --noEmit
