@@ -546,7 +546,6 @@ func validOAuthScopes(raw string) bool {
 	}
 	return true
 }
-
 func normalizeOAuthScope(raw string) []string {
 	requested := map[string]bool{}
 	for _, scope := range strings.Fields(raw) {
@@ -585,7 +584,6 @@ func oauthMCPScopes(scopes []string) ([]string, error) {
 	}
 	return normalizeMCPScopes(mcpScopes)
 }
-
 func writeOAuthTokenError(w http.ResponseWriter, status int, code, description string) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Pragma", "no-cache")

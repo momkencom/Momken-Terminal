@@ -1,0 +1,33 @@
+[Unit]
+Description=Momken Terminal isolated local MCP runner
+After=local-fs.target
+Before=momken-terminal-api.service
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/momken-terminal/local-mcp-runner.env
+User=momken-mcp-runner
+Group=momken-terminal-shared
+RuntimeDirectory=momken-terminal-local-mcp
+RuntimeDirectoryMode=0750
+StateDirectory=momken-mcp
+StateDirectoryMode=0750
+ExecStart=/usr/local/bin/momken-terminal-local-mcp-runner --socket /run/momken-terminal-local-mcp/runner.sock --peer-uid=${MOMKEN_TERMINAL_API_UID} --socket-gid=${MOMKEN_TERMINAL_SHARED_GID} --executable-roots=/usr/local/lib/momken-mcp --working-roots=/var/lib/momken-mcp --concurrency=8
+Restart=on-failure
+RestartSec=3
+UMask=0007
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/usr/local/lib/momken-mcp
+ReadWritePaths=/run/momken-terminal-local-mcp /var/lib/momken-mcp
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryMax=512M
+TasksMax=64
+CPUQuota=100%
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

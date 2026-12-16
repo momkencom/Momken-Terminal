@@ -52,6 +52,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { useState } from "react";
 import { getDeviceConnectionLabel, getDeviceConnectionStatus } from "@/lib/device-connections";
+import { WorkspaceStatCard } from "@/components/workspace-components";
 
 export type Device = {
   id: string;
@@ -146,31 +147,16 @@ export function DeviceOverview(props: Props) {
         aria-label={ar ? "ملخص الأجهزة" : "Device summary"}
         className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"
       >
-        {stats.map((stat) => {
-          const Icon = stat.icon;
-          return (
-            <Card key={stat.label} className="gap-3 py-4 shadow-none">
-              <CardHeader className="flex-row items-center justify-between gap-2 px-4">
-                <CardDescription>{stat.label}</CardDescription>
-                <span className="grid size-8 place-items-center rounded-lg bg-muted text-muted-foreground">
-                  <Icon className="size-4" />
-                </span>
-              </CardHeader>
-              <CardContent className="px-4">
-                <div className="text-2xl font-semibold tracking-tight tabular-nums">
-                  {props.loading ? (
-                    <Skeleton className="h-8 w-14" />
-                  ) : (
-                    stat.value
-                  )}
-                </div>
-                <p className="mt-1 text-xs text-muted-foreground">
-                  {stat.detail}
-                </p>
-              </CardContent>
-            </Card>
-          );
-        })}
+        {stats.map((stat) => (
+          <WorkspaceStatCard
+            key={stat.label}
+            label={stat.label}
+            value={stat.value}
+            detail={stat.detail}
+            icon={stat.icon}
+            loading={props.loading}
+          />
+        ))}
       </section>
 
       <Card className="gap-0 py-0 shadow-none">

@@ -1,6 +1,7 @@
 "use client";
 
 import { type FormEvent, useEffect, useState } from "react";
+import Link from "next/link";
 import { TerminalSquare, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -168,9 +169,9 @@ export default function RegisterPage() {
           )}
         </CardContent>
         <CardFooter className="justify-center border-t bg-muted/20 px-6 py-4 sm:px-8">
-          <a href="/login" className="text-sm text-primary underline-offset-4 hover:underline">
+          <Link href="/login" className="text-sm text-primary underline-offset-4 hover:underline">
             لديك حساب بالفعل؟ تسجيل الدخول
-          </a>
+          </Link>
         </CardFooter>
       </Card>
     </main>
