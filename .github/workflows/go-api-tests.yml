@@ -47,7 +47,7 @@ jobs:
           unformatted="$(gofmt -l "${files[@]}")"
           if [ -n "$unformatted" ]; then
             echo "The following Go files are not gofmt-formatted:"
-            printf '%s\\n' "$unformatted"
+            printf '%s\n' "$unformatted"
             exit 1
           fi
 
@@ -71,8 +71,8 @@ jobs:
         run: |
           cd ../..
           sha256sum dist/agent/momken-terminal-agent-linux-* > dist/agent/SHA256SUMS
-          printf 'commit=%s\\n' "$GITHUB_SHA" > dist/agent/BUILD-METADATA.txt
-          printf 'go_version=%s\\n' "$(go version)" >> dist/agent/BUILD-METADATA.txt
+          printf 'commit=%s\n' "$GITHUB_SHA" > dist/agent/BUILD-METADATA.txt
+          printf 'go_version=%s\n' "$(go version)" >> dist/agent/BUILD-METADATA.txt
 
       - name: Verify Linux Agent artifacts
         shell: bash
