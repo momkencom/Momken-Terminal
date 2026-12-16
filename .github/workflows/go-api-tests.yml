@@ -78,11 +78,10 @@ jobs:
         shell: bash
         run: |
           cd ../..
-          cd dist/agent
-          sha256sum --check SHA256SUMS
-          file momken-terminal-agent-linux-amd64 | grep -q 'ELF 64-bit.*x86-64'
-          file momken-terminal-agent-linux-arm64 | grep -q 'ELF 64-bit.*ARM aarch64'
-          for binary in momken-terminal-agent-linux-amd64 momken-terminal-agent-linux-arm64; do
+          sha256sum --check dist/agent/SHA256SUMS
+          file dist/agent/momken-terminal-agent-linux-amd64 | grep -q 'ELF 64-bit.*x86-64'
+          file dist/agent/momken-terminal-agent-linux-arm64 | grep -q 'ELF 64-bit.*ARM aarch64'
+          for binary in dist/agent/momken-terminal-agent-linux-amd64 dist/agent/momken-terminal-agent-linux-arm64; do
             build_info="$(go version -m "$binary")"
             grep -q "vcs.revision=$GITHUB_SHA" <<< "$build_info"
             grep -q "vcs.modified=false" <<< "$build_info"
