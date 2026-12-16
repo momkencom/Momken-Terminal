@@ -44,9 +44,11 @@ jobs:
             exit 0
           fi
           mapfile -t files <<< "$changed_go_files"
-          gofmt -w "${files[@]}"
-          if ! git diff --quiet -- "${files[@]}"; then
-            echo "Changed Go files required gofmt; normalized them in the CI workspace."
+          unformatted="$(gofmt -l "${files[@]}")"
+          if [ -n "$unformatted" ]; then
+            echo "The following Go files are not gofmt-formatted:"
+            printf '%s\n' "$unformatted"
+            exit 1
           fi
 
       - name: Run tests
@@ -60,5 +62,35 @@ jobs:
 
       - name: Build Linux Agent binaries
         run: |
-          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o /tmp/momken-terminal-agent-linux-amd64 ./cmd/agent
-          GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o /tmp/momken-terminal-agent-linux-arm64 ./cmd/agent
+          mkdir -p ../../dist/agent
+          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o ../../dist/agent/momken-terminal-agent-linux-amd64 ./cmd/agent
+          GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -o ../../dist/agent/momken-terminal-agent-linux-arm64 ./cmd/agent
+
+      - name: Create artifact checksums and build metadata
+        shell: bash
+        run: |
+          cd ../..
+          sha256sum dist/agent/momken-terminal-agent-linux-* > dist/agent/SHA256SUMS
+          printf 'commit=%s\n' "$GITHUB_SHA" > dist/agent/BUILD-METADATA.txt
+          printf 'go_version=%s\n' "$(go version)" >> dist/agent/BUILD-METADATA.txt
+
+      - name: Verify Linux Agent artifacts
+        shell: bash
+        run: |
+          cd ../..
+          sha256sum --check dist/agent/SHA256SUMS
+          file dist/agent/momken-terminal-agent-linux-amd64 | grep -q 'ELF 64-bit.*x86-64'
+          file dist/agent/momken-terminal-agent-linux-arm64 | grep -q 'ELF 64-bit.*ARM aarch64'
+          for binary in dist/agent/momken-terminal-agent-linux-amd64 dist/agent/momken-terminal-agent-linux-arm64; do
+            build_info="$(go version -m "$binary")"
+            grep -q "vcs.revision=$GITHUB_SHA" <<< "$build_info"
+            grep -q "vcs.modified=false" <<< "$build_info"
+          done
+
+      - name: Upload Linux Agent artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: momken-terminal-agent-${{ github.sha }}
+          path: dist/agent/
+          if-no-files-found: error
+          retention-days: 7
