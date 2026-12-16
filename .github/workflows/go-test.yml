@@ -6,6 +6,7 @@ on:
       - main
       - feat/local-mcp-servers
       - security/device-agent-local-mcp-allowlists
+      - security/device-agent-local-mcp-root-permissions
   pull_request:
     paths:
       - "services/api/**"
