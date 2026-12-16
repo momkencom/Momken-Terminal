@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,48 @@ import (
 	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/localmcp"
 	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/secretbox"
 )
+
+type localMCPDiscoveredTool struct {
+	Name string `json:"name"`
+	Description string `json:"description"`
+	InputSchema json.RawMessage `json:"inputSchema"`
+}
+
+// replaceLocalMCPToolCatalog commits a discovered catalog as one snapshot.
+// Tools removed by the backend are deleted, so their previous allowlist grants
+// cannot remain callable. Existing grants are preserved only for names still present.
+func (h *Handler) replaceLocalMCPToolCatalog(ctx context.Context, serverID string, tools []localMCPDiscoveredTool) error {
+	tx, err := h.db.BeginTx(ctx, nil)
+	if err != nil { return err }
+	defer tx.Rollback()
+
+	names := make([]string, 0, len(tools))
+	for _, tool := range tools {
+		if strings.TrimSpace(tool.Name) == "" || len(tool.Name) > 256 || len(tool.Description) > 4096 || len(tool.InputSchema) > 64<<10 {
+			return errors.New("local MCP tool metadata exceeds allowed limits")
+		}
+		var schema any
+		if len(tool.InputSchema) == 0 {
+			schema = map[string]any{"type": "object"}
+		} else if err := json.Unmarshal(tool.InputSchema, &schema); err != nil {
+			return errors.New("local MCP tool schema is invalid")
+		}
+		schemaJSON, err := json.Marshal(schema)
+		if err != nil { return errors.New("local MCP tool schema is invalid") }
+		if _, err := tx.ExecContext(ctx, `INSERT INTO local_mcp_server_tools(server_id,tool_name,tool_description,input_schema,enabled,discovered_at)
+			VALUES($1,$2,$3,$4::jsonb,FALSE,now())
+			ON CONFLICT(server_id,tool_name) DO UPDATE SET tool_description=EXCLUDED.tool_description,input_schema=EXCLUDED.input_schema,discovered_at=now()`,
+			serverID, tool.Name, tool.Description, string(schemaJSON)); err != nil {
+			return err
+		}
+		names = append(names, tool.Name)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM local_mcp_server_tools
+		WHERE server_id=$1 AND NOT (tool_name = ANY($2::text[]))`, serverID, names); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
 
 type localMCPServerInput struct {
 	Name string `json:"name"`
@@ -272,15 +315,11 @@ func (h *Handler) refreshLocalMCPServerTools(w http.ResponseWriter, r *http.Requ
 		writeError(w,400,"unsupported local MCP target"); return
 	}
 	if err!=nil { writeError(w,502,"could not discover local MCP tools: "+err.Error()); return }
-	var discovered struct { Tools []struct { Name string `json:"name"`; Description string `json:"description"`; InputSchema json.RawMessage `json:"inputSchema"` } `json:"tools"` }
+	var discovered struct { Tools []localMCPDiscoveredTool `json:"tools"` }
 	if err:=json.Unmarshal([]byte(output),&discovered); err!=nil { writeError(w,502,"Agent returned an invalid local MCP tools catalog"); return }
 	if len(discovered.Tools)>100 { writeError(w,502,"local MCP server exposed more than 100 tools"); return }
-	for _,tool:=range discovered.Tools {
-		if strings.TrimSpace(tool.Name)=="" || len(tool.Name)>256 || len(tool.Description)>4096 || len(tool.InputSchema)>64<<10 { writeError(w,502,"local MCP tool metadata exceeds allowed limits"); return }
-		var schema any
-		if len(tool.InputSchema)==0 { schema=map[string]any{"type":"object"} } else if err:=json.Unmarshal(tool.InputSchema,&schema); err!=nil { writeError(w,502,"local MCP tool schema is invalid"); return }
-		schemaJSON,_:=json.Marshal(schema)
-		if _,err:=h.db.ExecContext(r.Context(),`INSERT INTO local_mcp_server_tools(server_id,tool_name,tool_description,input_schema,enabled,discovered_at) VALUES($1,$2,$3,$4::jsonb,FALSE,now()) ON CONFLICT(server_id,tool_name) DO UPDATE SET tool_description=EXCLUDED.tool_description,input_schema=EXCLUDED.input_schema,discovered_at=now()`,r.PathValue("id"),tool.Name,tool.Description,string(schemaJSON)); err!=nil { writeError(w,500,"could not save discovered MCP tools"); return }
+	if err:=h.replaceLocalMCPToolCatalog(r.Context(),r.PathValue("id"),discovered.Tools); err!=nil {
+		writeError(w,500,"could not atomically update discovered local MCP tools"); return
 	}
 	metadata,_:=json.Marshal(map[string]any{"discovered_count":len(discovered.Tools)})
 	_,_=h.db.ExecContext(r.Context(),`INSERT INTO audit_events(user_id,actor_type,action,resource_type,resource_id,metadata) VALUES($1,'user','local_mcp_server.tools_refreshed','local_mcp_server',$2,$3::jsonb)`,userID,r.PathValue("id"),string(metadata))
