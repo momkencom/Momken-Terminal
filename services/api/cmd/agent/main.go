@@ -33,7 +33,9 @@ type config struct {
 	ServerURL              string `json:"server_url"`
 	DeviceID               string `json:"device_id"`
 	DeviceToken            string `json:"device_token"`
-	PrivilegedBrokerSocket string `json:"privileged_broker_socket,omitempty"`
+	PrivilegedBrokerSocket        string   `json:"privileged_broker_socket,omitempty"`
+	LocalMCPExecutableRoots       []string `json:"local_mcp_executable_roots,omitempty"`
+	LocalMCPWorkingDirectoryRoots []string `json:"local_mcp_working_directory_roots,omitempty"`
 }
 type enrollmentResponse struct {
 	DeviceID     string `json:"device_id"`
@@ -428,7 +430,7 @@ func executeTaskContext(ctx context.Context, cfg config, c command) result {
 			return result{ID:c.ID, ExitCode:-1, Error:"invalid local MCP task payload"}
 		}
 		if c.Kind == "local_mcp_discover" { payload.Operation = "tools/list" } else { payload.Operation = "tools/call" }
-		return executeLocalMCPTask(ctx,c,payload)
+		return executeLocalMCPTask(ctx, c, payload, cfg)
 	}
 	if c.Kind == "job_exec" {
 		var payload struct {

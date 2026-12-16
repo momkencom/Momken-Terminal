@@ -40,17 +40,24 @@ func TestLocalMCPCallUsesStdioWithoutShell(t *testing.T) {
 		localMCPTestServer()
 		return
 	}
-	executable, err := filepath.Abs(os.Args[0])
+	root := t.TempDir()
+	workingRoot := filepath.Join(root, "work")
+	if err := os.Mkdir(workingRoot, 0700); err != nil { t.Fatal(err) }
+	executable := filepath.Join(root, "agent-test-helper")
+	binary, err := os.ReadFile(os.Args[0])
 	if err != nil { t.Fatal(err) }
+	if err := os.WriteFile(executable, binary, 0700); err != nil { t.Fatal(err) }
 	payload := localMCPTaskPayload{
 		Command: executable,
+		WorkingDirectory: workingRoot,
 		Args: []string{"-test.run=TestLocalMCPCallUsesStdioWithoutShell"},
 		Environment: map[string]string{"MOMKEN_LOCAL_MCP_HELPER":"1"},
 		Operation: "tools/call",
 		ToolName: "echo",
 		Arguments: map[string]any{"message":"hello"},
 	}
-	got := executeLocalMCPTask(context.Background(),command{ID:"test-local-mcp",TimeoutSeconds:5},payload)
+	cfg := config{LocalMCPExecutableRoots: []string{root}, LocalMCPWorkingDirectoryRoots: []string{workingRoot}}
+	got := executeLocalMCPTask(context.Background(),command{ID:"test-local-mcp",TimeoutSeconds:5},payload,cfg)
 	if got.ExitCode != 0 { t.Fatalf("local MCP call failed: %s",got.Error) }
 	var response map[string]any
 	if err := json.Unmarshal([]byte(got.Output),&response); err != nil { t.Fatalf("invalid response JSON: %v",err) }
@@ -69,4 +76,23 @@ func localMCPTestServer() {
 	if dec.Decode(&call) != nil { os.Exit(22) }
 	_ = enc.Encode(map[string]any{"jsonrpc":"2.0","id":2,"result":map[string]any{"content":[]any{map[string]any{"type":"text","text":"hello"}}}})
 	os.Exit(0)
+}
+
+
+func TestLocalMCPAllowlistRejectsOutsidePathsAndSymlinkEscapes(t *testing.T) {
+	root := t.TempDir()
+	allowed := filepath.Join(root, "allowed")
+	work := filepath.Join(root, "work")
+	if err := os.Mkdir(allowed, 0700); err != nil { t.Fatal(err) }
+	if err := os.Mkdir(work, 0700); err != nil { t.Fatal(err) }
+	executable, err := filepath.Abs(os.Args[0])
+	if err != nil { t.Fatal(err) }
+	if _, err := resolveLocalMCPExecutable(executable, []string{allowed}); err == nil { t.Fatal("executable outside approved root was accepted") }
+	link := filepath.Join(allowed, "escape")
+	if err := os.Symlink(executable, link); err != nil { t.Fatal(err) }
+	if _, err := resolveLocalMCPExecutable(link, []string{allowed}); err == nil { t.Fatal("executable symlink escaping approved root was accepted") }
+	if _, err := resolveLocalMCPWorkingDirectory(root, []string{work}); err == nil { t.Fatal("working directory outside approved root was accepted") }
+	if _, err := resolveLocalMCPExecutable(executable, nil); err == nil { t.Fatal("empty executable allowlist was accepted") }
+	if _, err := resolveLocalMCPWorkingDirectory("", nil); err == nil { t.Fatal("empty working-directory allowlist was accepted") }
+	if got, err := resolveLocalMCPWorkingDirectory("", []string{work}); err != nil || got != work { t.Fatalf("default working directory should resolve to approved root: got %q, err %v", got, err) }
 }
