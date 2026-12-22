@@ -94,7 +94,7 @@ func (h *Handler) refreshExternalMCPIntegrationTools(w http.ResponseWriter, r *h
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"integration_id": r.PathValue("id"),
-		"tool_count": len(discovered),
-		"tools": discovered,
+		"tool_count":     len(discovered),
+		"tools":          discovered,
 	})
 }
