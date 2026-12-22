@@ -12,6 +12,9 @@ on:
       - "services/api/**"
       - "apps/web/**"
       - ".github/workflows/go-test.yml"
+      - "Makefile"
+      - "deploy/**"
+      - ".env.production.example"
 
 permissions:
   contents: read
@@ -53,3 +56,16 @@ jobs:
       - name: Test Agent installer
         run: bash ../../scripts/test-install.sh
       - run: npx tsc --noEmit
+
+  deployment-scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate deployment shell scripts
+        run: |
+          bash -n deploy/scripts/backup-production-db.sh
+          sh -n deploy/scripts/db-migrate.sh
+      - name: Validate Makefile parsing
+        run: make --no-print-directory help
+      - name: Check patch whitespace
+        run: git diff --check
