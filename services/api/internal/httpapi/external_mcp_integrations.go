@@ -4,6 +4,9 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"net"
+	"net/url"
+	"strings"
 	"time"
 )
 
@@ -19,6 +22,95 @@ type externalMCPIntegration struct {
 	LastErrorCode string     `json:"last_error_code"`
 	CreatedAt     time.Time  `json:"created_at"`
 	UpdatedAt     time.Time  `json:"updated_at"`
+}
+
+
+func validateExternalMCPEndpoint(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if len(raw) == 0 || len(raw) > 2048 {
+		return "", errors.New("endpoint URL must be between 1 and 2048 characters")
+	}
+	u, err := url.Parse(raw)
+	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.Opaque != "" {
+		return "", errors.New("endpoint must be an absolute HTTPS URL")
+	}
+	if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return "", errors.New("endpoint URL must not contain credentials, query parameters, or fragments")
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if host == "" || net.ParseIP(host) != nil || strings.Contains(host, "%") {
+		return "", errors.New("endpoint must use a public DNS hostname, not an IP address")
+	}
+	if port := u.Port(); port != "" && port != "443" {
+		return "", errors.New("endpoint must use HTTPS port 443")
+	}
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") ||
+		strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") ||
+		host == "metadata.google.internal" {
+		return "", errors.New("local and metadata hostnames are not allowed")
+	}
+	return u.String(), nil
+}
+
+func (h *Handler) createExternalMCPIntegration(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		ProviderKey string `json:"provider_key"`
+		DisplayName string `json:"display_name"`
+		EndpointURL string `json:"endpoint_url"`
+	}
+	if err := decodeRemoteJSON(w, r, &input); err != nil {
+		return
+	}
+	input.ProviderKey = strings.TrimSpace(input.ProviderKey)
+	input.DisplayName = strings.TrimSpace(input.DisplayName)
+	if input.ProviderKey == "" || len(input.ProviderKey) > 80 ||
+		input.DisplayName == "" || len(input.DisplayName) > 120 {
+		writeError(w, http.StatusBadRequest, "provider_key and display_name are required and must be within limits")
+		return
+	}
+	endpoint, err := validateExternalMCPEndpoint(input.EndpointURL)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	userID, err := h.localUserID(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "local user is not initialized")
+		return
+	}
+	tx, err := h.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not begin integration creation")
+		return
+	}
+	defer tx.Rollback()
+	var item externalMCPIntegration
+	err = tx.QueryRowContext(r.Context(), `
+		INSERT INTO mcp_external_integrations
+			(owner_user_id, provider_key, display_name, endpoint_url, transport, auth_mode, state)
+		VALUES ($1, $2, $3, $4, 'streamable_http', 'none', 'needs_configuration')
+		RETURNING id::text, provider_key, display_name, endpoint_url, transport, auth_mode,
+		          state, last_handshake_at, last_error_code, created_at, updated_at`,
+		userID, input.ProviderKey, input.DisplayName, endpoint).
+		Scan(&item.ID, &item.ProviderKey, &item.DisplayName, &item.EndpointURL,
+			&item.Transport, &item.AuthMode, &item.State, &item.LastHandshake,
+			&item.LastErrorCode, &item.CreatedAt, &item.UpdatedAt)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not create external MCP integration")
+		return
+	}
+	if _, err = tx.ExecContext(r.Context(), `
+		INSERT INTO audit_events (user_id, action, resource_type, resource_id, metadata)
+		VALUES ($1, 'mcp.external_integration.created', 'mcp_external_integration', $2,
+		        jsonb_build_object('provider_key', $3))`, userID, item.ID, item.ProviderKey); err != nil {
+		writeError(w, http.StatusInternalServerError, "could not record integration creation")
+		return
+	}
+	if err = tx.Commit(); err != nil {
+		writeError(w, http.StatusInternalServerError, "could not commit integration creation")
+		return
+	}
+	writeJSON(w, http.StatusCreated, item)
 }
 
 func (h *Handler) listExternalMCPIntegrations(w http.ResponseWriter, r *http.Request) {
