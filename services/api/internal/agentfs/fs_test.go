@@ -43,7 +43,7 @@ func TestListAndWriteReadRoundTrip(t *testing.T) {
 	}
 	newSum, backup, err := Write(root, "hello.txt", sum, []byte("updated"), 1024)
 	if err != nil || newSum == sum || backup == "" {
-		t.Fatalf("unexpected write: %q %q %v", newSum, backup, err)
+		t.Fatalf("unexpected updated write: %q %q %v", newSum, backup, err)
 	}
 	content, _, err = Read(root, "hello.txt", 1024)
 	if err != nil || string(content) != "updated" {
@@ -61,5 +61,24 @@ func TestDeleteRequiresEmptyDirectory(t *testing.T) {
 	}
 	if err := Delete(root, "folder"); err == nil {
 		t.Fatal("non-empty directory should not be deleted")
+	}
+}
+
+func TestDeleteRejectsCanonicalRootWhenRootIsSymlink(t *testing.T) {
+	parent := t.TempDir()
+	realRoot := filepath.Join(parent, "real-root")
+	if err := os.Mkdir(realRoot, 0700); err != nil {
+		t.Fatal(err)
+	}
+	rootLink := filepath.Join(parent, "root-link")
+	if err := os.Symlink(realRoot, rootLink); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	if err := Delete(rootLink, "."); err == nil {
+		t.Fatal("deleting the canonical filesystem root must be rejected")
+	}
+	if info, err := os.Stat(realRoot); err != nil || !info.IsDir() {
+		t.Fatalf("filesystem root was removed: info=%v err=%v", info, err)
 	}
 }
