@@ -139,20 +139,95 @@ func (s FileNonceStore) Consume(_ context.Context, deviceID, nonce string, expir
 }
 
 func secureStateDir(path string) error {
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == string(filepath.Separator) {
+		return ErrUnsafeFile
+	}
+	uid := uint32(os.Geteuid())
+	checkChain := func() error {
+		for current, isFinal := path, true; ; current, isFinal = filepath.Dir(current), false {
+			info, err := os.Lstat(current)
+			if err != nil {
+				return err
+			}
+			stat, ok := info.Sys().(*syscall.Stat_t)
+			if !ok || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+				return ErrUnsafeFile
+			}
+			if isFinal {
+				if stat.Uid != uid || info.Mode().Perm()&0022 != 0 {
+					return ErrUnsafeFile
+				}
+			} else {
+				if stat.Uid != 0 && stat.Uid != uid {
+					return ErrUnsafeFile
+				}
+				stickyWritableParent := info.Mode()&os.ModeSticky != 0
+				if info.Mode().Perm()&0022 != 0 && !stickyWritableParent {
+					return ErrUnsafeFile
+				}
+			}
+			parent := filepath.Dir(current)
+			if parent == current {
+				break
+			}
+		}
+		return nil
+	}
+
+	// Validate existing ancestors before creating anything: MkdirAll follows
+	// symlinks, and the replay store must never be redirected through one.
+	for current := path; ; current = filepath.Dir(current) {
+		_, err := os.Lstat(current)
+		if err == nil {
+			if err := checkExistingStateAncestor(current, path, uid); err != nil {
+				return err
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			break
+		}
+	}
 	if err := os.MkdirAll(path, 0700); err != nil {
+		return err
+	}
+	if err := checkChain(); err != nil {
 		return err
 	}
 	info, err := os.Lstat(path)
 	if err != nil {
 		return err
 	}
-	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0022 != 0 {
-		return ErrUnsafeFile
-	}
 	if info.Mode().Perm() != 0700 {
 		if err := os.Chmod(path, 0700); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func checkExistingStateAncestor(current, target string, uid uint32) error {
+	info, err := os.Lstat(current)
+	if err != nil {
+		return err
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return ErrUnsafeFile
+	}
+	if current == target {
+		if stat.Uid != uid || info.Mode().Perm()&0022 != 0 {
+			return ErrUnsafeFile
+		}
+		return nil
+	}
+	if stat.Uid != 0 && stat.Uid != uid {
+		return ErrUnsafeFile
+	}
+	if info.Mode().Perm()&0022 != 0 && info.Mode()&os.ModeSticky == 0 {
+		return ErrUnsafeFile
 	}
 	return nil
 }
