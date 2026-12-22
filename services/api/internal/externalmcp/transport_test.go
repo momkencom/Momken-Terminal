@@ -4,8 +4,6 @@ import (
 	"context"
 	"net/netip"
 	"testing"
-
-	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/safehttp"
 )
 
 type resolverStub struct {
