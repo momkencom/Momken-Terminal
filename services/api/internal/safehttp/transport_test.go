@@ -2,9 +2,9 @@ package safehttp
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"net/http"
-	"crypto/tls"
 	"net/netip"
 	"testing"
 )
