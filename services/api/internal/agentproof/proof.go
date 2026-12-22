@@ -14,10 +14,10 @@ import (
 )
 
 const (
-	ProtocolVersion = "momken-agent-proof-v1"
-	NonceBytes      = 24
-	MaxRequestURI   = 8 << 10
-	DefaultClockSkew  = 2 * time.Minute
+	ProtocolVersion  = "momken-agent-proof-v1"
+	NonceBytes       = 24
+	MaxRequestURI    = 8 << 10
+	DefaultClockSkew = 2 * time.Minute
 )
 
 var (
