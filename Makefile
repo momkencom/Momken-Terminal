@@ -48,6 +48,7 @@ check-env: check-docker ## Validate production environment file and required sec
 	@grep -Eq '^LOCAL_ADMIN_PASSWORD=.{16,}$' "$(ENV_FILE)" || { echo "LOCAL_ADMIN_PASSWORD must contain at least 16 characters." >&2; exit 1; }
 	@grep -Fxq 'MCP_PUBLIC_ORIGIN=$(PUBLIC_URL)' "$(ENV_FILE)" || { echo "MCP_PUBLIC_ORIGIN must exactly match PUBLIC_URL ($(PUBLIC_URL)); override PUBLIC_URL for a different production domain." >&2; exit 1; }
 	@grep -Eq '^LOCAL_USER_EMAIL=[^[:space:]@]+@[^[:space:]@]+$' "$(ENV_FILE)" || { echo "LOCAL_USER_EMAIL must be a valid non-empty email address." >&2; exit 1; }
+	@test -f /etc/momken-terminal/ssh/known_hosts && test -r /etc/momken-terminal/ssh/known_hosts || { echo "Create /etc/momken-terminal/ssh/known_hosts and make it readable before deployment." >&2; exit 1; }
 	@$(COMPOSE) config -q
 
 config: check-env ## Validate the resolved production Compose configuration
