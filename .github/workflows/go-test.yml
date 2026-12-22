@@ -56,6 +56,7 @@ jobs:
       - name: Test Agent installer
         run: bash ../../scripts/test-install.sh
       - run: npx tsc --noEmit
+      - run: npm run build
 
   deployment-scripts:
     runs-on: ubuntu-latest
