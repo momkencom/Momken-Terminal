@@ -33,7 +33,7 @@ A self-hostable, web-first infrastructure workspace inspired by modern SSH clien
 
 1. Copy `.env.example` to `.env` and set a random PostgreSQL password plus a 32-byte encryption key (`openssl rand -hex 32`). Keep `.env` private; it is git-ignored.
 2. Start PostgreSQL 17 on `127.0.0.1:5433` (the development server uses an isolated `momken-terminal-postgres` container and `momken-terminal-pgdata` volume).
-3. Apply every SQL migration in `services/api/migrations` in numeric order, from `001` through the latest numbered migration (currently `031`). Recheck this directory when updating the application; do not stop at an older migration number.
+3. Apply every SQL migration in `services/api/migrations` in numeric order, from `001` through the latest numbered migration (currently `032`). Recheck this directory when updating the application; do not stop at an older migration number.
 4. Start the API: `cd services/api && go run ./cmd/api`.
 5. Start the web app: `cd apps/web && npm install && npm run dev`.
 
@@ -231,6 +231,23 @@ Generate a new environment file and strong random secrets without overwriting an
 - Production: `make setup` (creates `.env.production`).
 - Development: `make setup ENV=development` (creates `.env`).
 
-The setup target uses OpenSSL to generate independent 32-byte random values for the PostgreSQL password, credential-encryption key, MCP admin key, and local admin password. It writes the file with permissions `0600` and refuses to overwrite an existing environment file. Keep these files out of version control and back up the credential-encryption key securely; losing or rotating it can make previously encrypted credentials unreadable.
+The setup target uses OpenSSL to generate independent 32-byte random values for the PostgreSQL password, credential-encryption key, MCP admin key, and local admin password. It writes the file with permissions `0600`; when the file already exists, valid secrets and other settings are preserved while missing or invalid generated secrets are repaired. Keep these files out of version control and back up the credential-encryption key securely; losing or rotating it can make previously encrypted credentials unreadable.
 
 For production, review `MCP_PUBLIC_ORIGIN`, `LOCAL_USER_EMAIL`, and `SSH_KNOWN_HOSTS` before deployment. Then run `make config` and `make deploy`. Development setup creates `.env` for the local API/PostgreSQL workflow; it does not start services automatically.
+
+
+## Production deployment checklist
+
+The production stack is defined in `deploy/production/compose.yaml`. It binds the web app to `127.0.0.1:3001`, the API to `127.0.0.1:8082`, and keeps PostgreSQL on the private Compose network. Put a maintained HTTPS reverse proxy in front of the web service; expose only ports 80/443 publicly and do not publish the API or PostgreSQL ports directly.
+
+1. Provision a supported Linux host with Docker Engine, the Docker Compose plugin, OpenSSL, curl and a persistent disk for Docker volumes.
+2. Point the production DNS name at the host and configure TLS at the reverse proxy. Proxy the web app to `127.0.0.1:3001`; preserve streaming requests and forward the MCP/OAuth paths as documented above.
+3. Run `make setup`, then edit `.env.production`. Set a real `LOCAL_USER_EMAIL`, keep `REGISTRATION_MODE=closed` unless public signup is an explicit decision, and set `MCP_PUBLIC_ORIGIN` to the exact HTTPS origin (scheme + host, no path or trailing slash).
+4. Ensure the host file `/etc/momken-terminal/ssh/known_hosts` exists, is populated only with independently verified SSH host keys, and is readable by the API container. The Compose mount is read-only.
+5. Validate the resolved configuration with `make config`. For a non-default domain, use the same value for both settings, for example `make config PUBLIC_URL=https://your-domain.example`.
+6. Run `make deploy` (or pass the matching `PUBLIC_URL`). The target backs up an already-running database, builds images, applies pending migrations through the API entrypoint, waits for API/web health, and checks both the local proxy and public HTTPS URL.
+7. Verify `make status`, inspect `make logs-api` and `make logs-web`, test login and a low-risk read-only workflow, then verify that a fresh database backup can be listed and restored to a separate test database.
+
+The backup script defaults to `$XDG_STATE_HOME/momken-terminal/backups/production` (or `$HOME/.local/state/momken-terminal/backups/production`) and accepts `BACKUP_DIR=/secure/path make backup`. Protect this directory and test restores regularly. Never run `docker compose down -v` against production data. Keep a copy of the exact previous application image/build and environment configuration for rollback; schema migrations are forward-only, so restore a tested database backup before rolling back across an incompatible schema change.
+
+The external MCP integration marketplace in this branch is **not a production-ready remote connector**: it currently supports owner-scoped registration and management only. Remote authentication, handshake, tool discovery and invocation are not enabled. Do not advertise or enable outbound provider connections until those phases and their security/integration tests are complete.
