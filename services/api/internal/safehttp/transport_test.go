@@ -3,8 +3,8 @@ package safehttp
 import (
 	"context"
 	"errors"
-	"net/netip"
 	"net/http"
+	"net/netip"
 	"testing"
 )
 
