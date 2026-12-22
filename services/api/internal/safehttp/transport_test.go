@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"crypto/tls"
 	"net/netip"
 	"testing"
 )
@@ -60,6 +61,12 @@ func TestNewClientValidatesAndPinsDNSAnswers(t *testing.T) {
 	transport := client.Transport.(*http.Transport)
 	if transport.Proxy != nil {
 		t.Fatal("proxy environment must not be used")
+	}
+	if transport.TLSClientConfig == nil || transport.TLSClientConfig.MinVersion != tls.VersionTLS12 {
+		t.Fatal("outbound transport must require TLS 1.2 or newer")
+	}
+	if err := client.CheckRedirect(nil, nil); err != http.ErrUseLastResponse {
+		t.Fatalf("redirects must be rejected, got %v", err)
 	}
 }
 
