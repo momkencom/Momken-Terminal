@@ -2,7 +2,7 @@
 
 **Branch:** feat/mcp-integration-marketplace
 **Base:** main
-**Status:** Phase 1 in progress — persistence schema and owner-scoped read/disconnect/tool-policy APIs added; remote connection creation remains gated on endpoint policy.
+**Status:** Phase 1 in progress — persistence schema, owner-scoped read/create/disconnect/tool-policy APIs, and initial HTTPS endpoint registration validation are implemented. No outbound connection is initiated yet.
 
 ## Phase 0 — Contract
 - [x] Confirm the distinction between Momken's MCP server, Local MCP Servers (stdio), and outbound external MCP clients.
@@ -13,7 +13,7 @@
 ## Phase 1 — Persistence and endpoint policy
 - [x] Add migration 032 for owner-scoped connections, encrypted credential ciphertext storage, discovered tools and per-tool enablement.
 - [ ] Add strict endpoint validation, DNS pinning, redirect rejection and SSRF regression tests.
-- [ ] Complete authenticated owner-scoped create/update APIs with write-only secrets. (List, disconnect, tool listing and tool enable/disable routes are implemented.)
+- [ ] Complete authenticated owner-scoped update APIs with write-only secrets. (List, create without credentials, disconnect, tool listing and tool enable/disable routes are implemented.)
 
 ## Phase 2 — MCP client runtime
 - [ ] Verify the pinned Go SDK client/Streamable HTTP API and add a bounded, cancellation-aware client wrapper.
