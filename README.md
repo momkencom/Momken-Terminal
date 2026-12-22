@@ -226,7 +226,7 @@ SMTP is configured through SMTP_HOST, SMTP_PORT (default 587), SMTP_USERNAME, SM
 
 ## Environment setup
 
-Generate a new environment file and strong random secrets without overwriting an existing file:
+Generate or complete an environment file and strong random secrets:
 
 - Production: `make setup` (creates `.env.production`).
 - Development: `make setup ENV=development` (creates `.env`).
