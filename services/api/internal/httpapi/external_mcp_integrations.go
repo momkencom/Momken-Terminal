@@ -8,19 +8,18 @@ import (
 )
 
 type externalMCPIntegration struct {
-	ID             string    `json:"id"`
-	ProviderKey    string    `json:"provider_key"`
-	DisplayName    string    `json:"display_name"`
-	EndpointURL    string    `json:"endpoint_url"`
-	Transport      string    `json:"transport"`
-	AuthMode       string    `json:"auth_mode"`
-	State          string    `json:"state"`
-	LastHandshake  *time.Time `json:"last_handshake_at"`
-	LastErrorCode  string    `json:"last_error_code"`
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	ID            string     `json:"id"`
+	ProviderKey   string     `json:"provider_key"`
+	DisplayName   string     `json:"display_name"`
+	EndpointURL   string     `json:"endpoint_url"`
+	Transport     string     `json:"transport"`
+	AuthMode      string     `json:"auth_mode"`
+	State         string     `json:"state"`
+	LastHandshake *time.Time `json:"last_handshake_at"`
+	LastErrorCode string     `json:"last_error_code"`
+	CreatedAt     time.Time  `json:"created_at"`
+	UpdatedAt     time.Time  `json:"updated_at"`
 }
-
 func (h *Handler) listExternalMCPIntegrations(w http.ResponseWriter, r *http.Request) {
 	userID, err := h.localUserID(r.Context())
 	if err != nil {
