@@ -20,6 +20,7 @@ type externalMCPIntegration struct {
 	CreatedAt     time.Time  `json:"created_at"`
 	UpdatedAt     time.Time  `json:"updated_at"`
 }
+
 func (h *Handler) listExternalMCPIntegrations(w http.ResponseWriter, r *http.Request) {
 	userID, err := h.localUserID(r.Context())
 	if err != nil {
