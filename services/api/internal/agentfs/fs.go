@@ -200,7 +200,15 @@ func Delete(root, requested string) error {
 	if e != nil {
 		return e
 	}
-	if p == root {
+	rootAbs, e := filepath.Abs(root)
+	if e != nil {
+		return e
+	}
+	rootReal, e := filepath.EvalSymlinks(rootAbs)
+	if e != nil {
+		return fmt.Errorf("invalid agent filesystem root: %w", e)
+	}
+	if p == rootReal {
 		return errors.New("cannot delete filesystem root")
 	}
 	return os.Remove(p)
