@@ -3,8 +3,8 @@ package httpapi
 import (
 	"database/sql"
 	"errors"
-	"net/http"
 	"net"
+	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -23,7 +23,6 @@ type externalMCPIntegration struct {
 	CreatedAt     time.Time  `json:"created_at"`
 	UpdatedAt     time.Time  `json:"updated_at"`
 }
-
 
 func validateExternalMCPEndpoint(raw string) (string, error) {
 	raw = strings.TrimSpace(raw)
