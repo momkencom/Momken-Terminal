@@ -27,6 +27,9 @@ cat > "$OUTPUT_FILE" <<EOF
 POSTGRES_USER=momken_terminal
 POSTGRES_PASSWORD=$postgres_password
 POSTGRES_DB=momken_terminal
+POSTGRES_VOLUME_NAME=momken-terminal-production-pgdata
+PREVIEW_ARTIFACTS_VOLUME_NAME=momken-terminal-production-preview-artifacts
+EPHEMERAL_DOWNLOADS_VOLUME_NAME=momken-terminal-production-ephemeral-downloads
 CREDENTIAL_ENCRYPTION_KEY=$credential_key
 MCP_ADMIN_KEY=$mcp_admin_key
 MCP_PUBLIC_ORIGIN=$PUBLIC_ORIGIN
