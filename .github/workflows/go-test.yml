@@ -66,6 +66,8 @@ jobs:
         run: |
           bash -n deploy/scripts/backup-production-db.sh
           sh -n deploy/scripts/db-migrate.sh
+      - name: Test legacy migration baseline
+        run: bash deploy/scripts/test-db-migrate.sh
       - name: Validate Makefile parsing
         run: make --no-print-directory help
       - name: Check patch whitespace
