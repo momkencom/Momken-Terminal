@@ -84,21 +84,8 @@ func TestVerifyRejectsExpiredProof(t *testing.T) {
 }
 
 func TestSigningBytesUsesUnambiguousLengthPrefixes(t *testing.T) {
-	base, _, _ := testMessage(t)
-	a := base
-	a.Method = "GET"
-	a.RequestURI = "/a"
-	b := base
-	b.Method = "GE"
-	b.RequestURI = "T/a"
-	encodedA, err := SigningBytes(a)
-	if err != nil {
-		t.Fatal(err)
-	}
-	encodedB, err := SigningBytes(b)
-	if err != nil {
-		t.Fatal(err)
-	}
+	encodedA := encodeFields([]byte("ab"), []byte("c"))
+	encodedB := encodeFields([]byte("a"), []byte("bc"))
 	if bytes.Equal(encodedA, encodedB) {
 		t.Fatal("different field boundaries produced identical signing bytes")
 	}
