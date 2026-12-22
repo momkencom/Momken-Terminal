@@ -40,5 +40,11 @@ if bash "$SCRIPT" --token invalid --dry-run >/dev/null 2>&1; then
   echo "invalid enrollment token was accepted" >&2; exit 1
 fi
 
+# Prevent regressions that allow an HTTPS binary download to downgrade on redirect.
+grep -Fq 'curl --proto "=https,http" --proto-redir "=https"' "$SCRIPT" || {
+  echo "Agent download must allow HTTP only for the initial localhost URL and HTTPS-only redirects" >&2
+  exit 1
+}
+
 bash -n "$SCRIPT"
 echo "dual-instance installer tests passed"
