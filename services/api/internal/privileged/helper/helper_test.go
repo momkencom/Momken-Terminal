@@ -333,7 +333,6 @@ func TestLoadConfigRejectsTrailingJSONAndUnknownFields(t *testing.T) {
 	}
 }
 
-
 func TestFileNonceStoreRejectsForeignOwnedStateDirectory(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("ownership test requires root")
