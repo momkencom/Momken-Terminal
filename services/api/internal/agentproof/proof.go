@@ -33,13 +33,13 @@ type Proof struct {
 }
 
 type Message struct {
-	Method    string
+	Method     string
 	RequestURI string
-	Body      []byte
-	DeviceID  string
-	KeyID     string
-	Timestamp int64
-	Nonce     string
+	Body       []byte
+	DeviceID   string
+	KeyID      string
+	Timestamp  int64
+	Nonce      string
 }
 
 // KeyID is a stable, non-secret identifier derived from the Ed25519 public key.
