@@ -26,9 +26,9 @@
 - [ ] Preserve remote error semantics while treating remote descriptions and schemas as untrusted data.
 
 ## Phase 4 — Marketplace UI
-- [ ] Add a searchable catalog under AI Agents / MCP with provider details and accurate availability states.
-- [ ] Add account-level connect/disconnect and discovered-tool allowlist management.
-- [ ] Verify Arabic RTL, English LTR, mobile, desktop, keyboard and loading/error/empty states.
+- [ ] Add a searchable catalog under AI Agents / MCP with provider details and accurate availability states. (A first external integration management panel is mounted beside Local MCP; it is registration-only, not a provider catalog.)
+- [ ] Add account-level connect and discovered-tool allowlist management. (Registration and disconnect are available; remote connection and tool discovery remain disabled.)
+- [ ] Verify Arabic RTL, English LTR, mobile, desktop, keyboard and loading/error/empty states. (Basic bilingual RTL/LTR registration, loading, empty and error states are implemented; full responsive/accessibility verification remains.)
 
 ## Verification
 - API: focused package tests, then `cd services/api && go test ./... && go vet ./...`.
