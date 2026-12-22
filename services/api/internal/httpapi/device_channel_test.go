@@ -2,8 +2,9 @@ package httpapi
 
 import (
 	"errors"
-	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/terminal"
 	"testing"
+
+	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/terminal"
 )
 
 func TestPreferredMCPDeviceChannel(t *testing.T) {
@@ -80,7 +81,12 @@ func TestSelectDeviceChannelByCapability(t *testing.T) {
 		{"SSH device uses SSH", "ssh", true, CapabilityCommandExecution, "ssh", nil},
 		{"SSH device supports port forwarding", "ssh", true, CapabilitySSHTunnel, "ssh", nil},
 		{"Agent-only offline remains on Agent and reports unavailable", "agent", false, CapabilityFilesystemRead, "agent", errAgentUnavailable},
+		{"Agent-only supports local MCP when online", "agent", true, CapabilityLocalMCP, "agent", nil},
+		{"Agent-only local MCP reports unavailable when offline", "agent", false, CapabilityLocalMCP, "agent", errAgentUnavailable},
 		{"Agent-only unsupported capability is typed", "agent", true, CapabilitySSHTunnel, "agent", errAgentCapabilityUnsupported},
+		{"SSH-only rejects Agent-only local MCP capability", "ssh", true, CapabilityLocalMCP, "", errDeviceCapabilityUnsupported},
+		{"hybrid prefers Agent for local MCP", "hybrid", true, CapabilityLocalMCP, "agent", nil},
+		{"hybrid does not fall back to unsupported SSH for local MCP", "hybrid", false, CapabilityLocalMCP, "agent", errAgentUnavailable},
 		{"unknown capability is rejected", "hybrid", true, DeviceCapability("unknown"), "", errDeviceCapabilityUnsupported},
 	}
 	for _, tc := range cases {
@@ -101,15 +107,18 @@ func TestSelectDeviceChannelByCapability(t *testing.T) {
 
 func TestAgentTaskCapabilityRegistry(t *testing.T) {
 	cases := map[string]DeviceCapability{
-		"fs_list":       CapabilityFilesystemRead,
-		"fs_read":       CapabilityFilesystemRead,
-		"fs_download":   CapabilityFilesystemRead,
-		"fs_write":      CapabilityFilesystemWrite,
-		"fs_upload":     CapabilityFilesystemWrite,
-		"fs_delete":     CapabilityFilesystemManage,
-		"fs_rename":     CapabilityFilesystemManage,
-		"fs_mkdir":      CapabilityFilesystemManage,
-		"terminal_open": CapabilityInteractiveTerminal,
+		"fs_list":            CapabilityFilesystemRead,
+		"fs_read":            CapabilityFilesystemRead,
+		"fs_download":        CapabilityFilesystemRead,
+		"fs_write":           CapabilityFilesystemWrite,
+		"fs_upload":          CapabilityFilesystemWrite,
+		"fs_delete":          CapabilityFilesystemManage,
+		"fs_rename":          CapabilityFilesystemManage,
+		"fs_mkdir":           CapabilityFilesystemManage,
+		"terminal_open":      CapabilityInteractiveTerminal,
+		"job_exec":           CapabilityCommandExecution,
+		"local_mcp_discover": CapabilityLocalMCP,
+		"local_mcp_call":     CapabilityLocalMCP,
 	}
 	for task, want := range cases {
 		if got, ok := capabilityForAgentTask(task); !ok || got != want {

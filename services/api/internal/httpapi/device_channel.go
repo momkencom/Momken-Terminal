@@ -86,11 +86,11 @@ var errDeviceCapabilityUnsupported = errors.New("device capability unsupported")
 // A hybrid device always retains SSH as a safe fallback; Agent-only devices never
 // silently switch to an unconfigured SSH connection.
 func selectDeviceChannel(connectionType string, agentOnline bool, capability DeviceCapability) (string, error) {
-	if !sshSupportsCapability(capability) {
-		return "", fmt.Errorf("%w: %s", errDeviceCapabilityUnsupported, capability)
-	}
 	switch connectionType {
 	case "ssh":
+		if !sshSupportsCapability(capability) {
+			return "", fmt.Errorf("%w: %s", errDeviceCapabilityUnsupported, capability)
+		}
 		return "ssh", nil
 	case "agent":
 		if !agentSupportsCapability(capability) {
@@ -104,10 +104,19 @@ func selectDeviceChannel(connectionType string, agentOnline bool, capability Dev
 		if agentOnline && agentSupportsCapability(capability) {
 			return "agent", nil
 		}
-		return "ssh", nil
+		if sshSupportsCapability(capability) {
+			return "ssh", nil
+		}
+		if agentSupportsCapability(capability) {
+			return "agent", errAgentUnavailable
+		}
+		return "", fmt.Errorf("%w: %s", errDeviceCapabilityUnsupported, capability)
 	default:
 		// Older host rows without a connection_type are treated as SSH unless
 		// their legacy auth_type is explicitly Agent-backed by the caller.
+		if !sshSupportsCapability(capability) {
+			return "", fmt.Errorf("%w: %s", errDeviceCapabilityUnsupported, capability)
+		}
 		return "ssh", nil
 	}
 }
