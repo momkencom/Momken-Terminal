@@ -2,7 +2,7 @@
 
 **Branch:** feat/mcp-integration-marketplace
 **Base:** main
-**Status:** Phase 1 in progress — persistence schema, owner-scoped read/create/disconnect/tool-policy APIs, and initial HTTPS endpoint registration validation are implemented. No outbound connection is initiated yet.
+**Status:** Phase 1 in progress — persistence schema, owner-scoped APIs, endpoint registration validation, and a standalone DNS-pinned outbound HTTP client primitive are implemented. The client is not wired into MCP runtime; no external connection is initiated by the API.
 
 ## Phase 0 — Contract
 - [x] Confirm the distinction between Momken's MCP server, Local MCP Servers (stdio), and outbound external MCP clients.
@@ -12,11 +12,11 @@
 
 ## Phase 1 — Persistence and endpoint policy
 - [x] Add migration 032 for owner-scoped connections, encrypted credential ciphertext storage, discovered tools and per-tool enablement.
-- [ ] Add strict endpoint validation, DNS pinning, redirect rejection and SSRF regression tests.
+- [x] Add a standalone outbound client primitive with HTTPS-only validation, DNS answer screening, pinned IP dialing, proxy bypass, redirect rejection, bounded timeouts/connections and SSRF regression tests. Registration and runtime integration still require review before enabling connections.
 - [ ] Complete authenticated owner-scoped update APIs with write-only secrets. (List, create without credentials, disconnect, tool listing and tool enable/disable routes are implemented.)
 
 ## Phase 2 — MCP client runtime
-- [ ] Verify the pinned Go SDK client/Streamable HTTP API and add a bounded, cancellation-aware client wrapper.
+- [ ] Verify the pinned Go SDK client/Streamable HTTP API and integrate the safe HTTP client as a bounded, cancellation-aware transport wrapper.
 - [ ] Implement handshake, tool discovery and invocation with byte/time/concurrency limits.
 - [ ] Add connection health and explicit reconnect behavior; never automatically replay non-idempotent calls.
 
@@ -31,6 +31,7 @@
 - [ ] Verify Arabic RTL, English LTR, mobile, desktop, keyboard and loading/error/empty states. (Basic bilingual RTL/LTR registration, loading, empty and error states are implemented; full responsive/accessibility verification remains.)
 
 ## Verification
+- Security transport: unit tests cover public/private/reserved IPv4 and IPv6 addresses, mixed DNS answers, resolver errors, and unsafe URL forms. CI for the new transport commit is pending.
 - API: focused package tests, then `cd services/api && go test ./... && go vet ./...`.
 - Web: `cd apps/web && npm test && npm run lint && npx tsc --noEmit && npm run build`.
 - Integration: use a local test MCP server and a separate test database; cover SSRF, DNS rebinding, auth leakage, cross-owner access, replay, timeout and oversized payloads.
