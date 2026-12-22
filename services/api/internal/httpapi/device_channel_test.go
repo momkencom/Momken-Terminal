@@ -111,18 +111,18 @@ func TestSelectDeviceChannelByCapability(t *testing.T) {
 
 func TestAgentTaskCapabilityRegistry(t *testing.T) {
 	cases := map[string]DeviceCapability{
-		"fs_list":            CapabilityFilesystemRead,
-		"fs_read":            CapabilityFilesystemRead,
-		"fs_download":        CapabilityFilesystemRead,
-		"fs_write":           CapabilityFilesystemWrite,
-		"fs_upload":          CapabilityFilesystemWrite,
-		"fs_delete":          CapabilityFilesystemManage,
-		"fs_rename":          CapabilityFilesystemManage,
-		"fs_mkdir":           CapabilityFilesystemManage,
-		"terminal_open":      CapabilityInteractiveTerminal,
-		"job_exec":           CapabilityCommandExecution,
-		"local_mcp_discover": CapabilityLocalMCP,
-		"local_mcp_call":     CapabilityLocalMCP,
+		"fs_list":              CapabilityFilesystemRead,
+		"fs_read":              CapabilityFilesystemRead,
+		"fs_download":          CapabilityFilesystemRead,
+		"fs_write":             CapabilityFilesystemWrite,
+		"fs_upload":             CapabilityFilesystemWrite,
+		"fs_delete":             CapabilityFilesystemManage,
+		"fs_rename":             CapabilityFilesystemManage,
+		"fs_mkdir":              CapabilityFilesystemManage,
+		"terminal_open":         CapabilityInteractiveTerminal,
+		"job_exec":              CapabilityCommandExecution,
+		"local_mcp_discover":    CapabilityLocalMCP,
+		"local_mcp_call":        CapabilityLocalMCP,
 		"privileged_operation": CapabilityPrivilegedOperation,
 	}
 	for task, want := range cases {
