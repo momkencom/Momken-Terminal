@@ -7,7 +7,6 @@ import (
 	"fmt"
 
 	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/safehttp"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const MaxDiscoveredTools = 256
