@@ -26,10 +26,10 @@ func testMessage(t *testing.T) (Message, ed25519.PrivateKey, ed25519.PublicKey) 
 	}
 	return Message{
 		Method: "POST", RequestURI: "/agent/v1/result?cursor=4",
-		Body: []byte(`{"id":"task-1","output":"ok"}`),
+		Body:     []byte(`{"id":"task-1","output":"ok"}`),
 		DeviceID: "device-1", KeyID: keyID,
 		Timestamp: time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC).Unix(),
-		Nonce: nonce,
+		Nonce:     nonce,
 	}, privateKey, publicKey
 }
 
