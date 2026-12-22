@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"net/http"
 	"testing"
 )
 
@@ -56,10 +57,6 @@ func TestNewClientValidatesAndPinsDNSAnswers(t *testing.T) {
 	transport := client.Transport.(*http.Transport)
 	if transport.Proxy != nil {
 		t.Fatal("proxy environment must not be used")
-	}
-	if err := client.CloseIdleConnections(); err != nil {
-		// CloseIdleConnections has no return value; this branch is unreachable.
-		t.Fatal(err)
 	}
 }
 
