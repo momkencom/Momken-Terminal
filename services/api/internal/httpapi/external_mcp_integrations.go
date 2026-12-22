@@ -153,7 +153,13 @@ func (h *Handler) deleteExternalMCPIntegration(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusInternalServerError, "local user is not initialized")
 		return
 	}
-	result, err := h.db.ExecContext(r.Context(), `
+	tx, err := h.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not begin integration disconnect")
+		return
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(r.Context(), `
 		DELETE FROM mcp_external_integrations
 		WHERE id = $1 AND owner_user_id = $2`, r.PathValue("id"), userID)
 	if err != nil {
@@ -169,10 +175,17 @@ func (h *Handler) deleteExternalMCPIntegration(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusNotFound, "integration not found")
 		return
 	}
-	_, _ = h.db.ExecContext(r.Context(), `
+	if _, err = tx.ExecContext(r.Context(), `
 		INSERT INTO audit_events (user_id, action, resource_type, resource_id, metadata)
 		VALUES ($1, 'mcp.external_integration.disconnected', 'mcp_external_integration', $2, '{}'::jsonb)`,
-		userID, r.PathValue("id"))
+		userID, r.PathValue("id")); err != nil {
+		writeError(w, http.StatusInternalServerError, "could not record integration disconnect")
+		return
+	}
+	if err = tx.Commit(); err != nil {
+		writeError(w, http.StatusInternalServerError, "could not commit integration disconnect")
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -228,7 +241,13 @@ func (h *Handler) setExternalMCPIntegrationToolEnabled(w http.ResponseWriter, r 
 	if err := decodeRemoteJSON(w, r, &input); err != nil {
 		return
 	}
-	result, err := h.db.ExecContext(r.Context(), `
+	tx, err := h.db.BeginTx(r.Context(), nil)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not begin integration tool update")
+		return
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(r.Context(), `
 		UPDATE mcp_external_integration_tools t
 		SET enabled = $1
 		FROM mcp_external_integrations i
@@ -247,7 +266,7 @@ func (h *Handler) setExternalMCPIntegrationToolEnabled(w http.ResponseWriter, r 
 	if count == 0 {
 		// Distinguish a missing/foreign integration without leaking its existence.
 		var exists bool
-		err := h.db.QueryRowContext(r.Context(), `
+		err := tx.QueryRowContext(r.Context(), `
 			SELECT EXISTS (SELECT 1 FROM mcp_external_integrations
 			 WHERE id = $1 AND owner_user_id = $2)`, r.PathValue("id"), userID).Scan(&exists)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -261,10 +280,17 @@ func (h *Handler) setExternalMCPIntegrationToolEnabled(w http.ResponseWriter, r 
 		writeError(w, http.StatusNotFound, "integration tool not found")
 		return
 	}
-	_, _ = h.db.ExecContext(r.Context(), `
+	if _, err = tx.ExecContext(r.Context(), `
 		INSERT INTO audit_events (user_id, action, resource_type, resource_id, metadata)
 		VALUES ($1, 'mcp.external_integration.tool_policy_updated', 'mcp_external_integration', $2,
 		        jsonb_build_object('tool_name', $3, 'enabled', $4))`,
-		userID, r.PathValue("id"), r.PathValue("toolName"), input.Enabled)
+		userID, r.PathValue("id"), r.PathValue("toolName"), input.Enabled); err != nil {
+		writeError(w, http.StatusInternalServerError, "could not record integration tool policy update")
+		return
+	}
+	if err = tx.Commit(); err != nil {
+		writeError(w, http.StatusInternalServerError, "could not commit integration tool update")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"tool_name": r.PathValue("toolName"), "enabled": input.Enabled})
 }
