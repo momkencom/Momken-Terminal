@@ -114,7 +114,10 @@ func TestAgentTaskCapabilityRegistry(t *testing.T) {
 		"fs_delete":     CapabilityFilesystemManage,
 		"fs_rename":     CapabilityFilesystemManage,
 		"fs_mkdir":      CapabilityFilesystemManage,
-		"terminal_open": CapabilityInteractiveTerminal,
+		"terminal_open":     CapabilityInteractiveTerminal,
+		"job_exec":           CapabilityCommandExecution,
+		"local_mcp_discover": CapabilityLocalMCP,
+		"local_mcp_call":     CapabilityLocalMCP,
 	}
 	for task, want := range cases {
 		if got, ok := capabilityForAgentTask(task); !ok || got != want {
