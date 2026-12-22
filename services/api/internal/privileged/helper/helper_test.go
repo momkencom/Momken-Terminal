@@ -332,3 +332,40 @@ func TestLoadConfigRejectsTrailingJSONAndUnknownFields(t *testing.T) {
 		t.Fatal("unknown helper config field accepted")
 	}
 }
+
+
+func TestFileNonceStoreRejectsForeignOwnedStateDirectory(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("ownership test requires root")
+	}
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "foreign-state")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(dir, 65534, 65534); err != nil {
+		t.Skipf("cannot assign foreign ownership: %v", err)
+	}
+	store := FileNonceStore{Dir: dir}
+	if err := store.Consume(context.Background(), "device-1", "nonce-foreign-state-1234", time.Now().Add(time.Minute)); !errors.Is(err, privileged.ErrNonceStoreUnavailable) {
+		t.Fatalf("foreign-owned state directory error=%v", err)
+	}
+}
+
+func TestFileNonceStoreRejectsForeignOwnedParentDirectory(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("ownership test requires root")
+	}
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "state")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(parent, 65534, 65534); err != nil {
+		t.Skipf("cannot assign foreign ownership: %v", err)
+	}
+	store := FileNonceStore{Dir: dir}
+	if err := store.Consume(context.Background(), "device-1", "nonce-foreign-parent-1234", time.Now().Add(time.Minute)); !errors.Is(err, privileged.ErrNonceStoreUnavailable) {
+		t.Fatalf("foreign-owned parent directory error=%v", err)
+	}
+}
