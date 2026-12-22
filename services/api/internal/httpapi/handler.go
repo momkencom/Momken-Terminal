@@ -102,6 +102,7 @@ func NewWithDB(db *sql.DB, encryptionKey []byte, userEmail string) http.Handler 
 		mux.HandleFunc("POST /api/v1/mcp/integrations", h.createExternalMCPIntegration)
 		mux.HandleFunc("DELETE /api/v1/mcp/integrations/{id}", h.deleteExternalMCPIntegration)
 		mux.HandleFunc("GET /api/v1/mcp/integrations/{id}/tools", h.listExternalMCPIntegrationTools)
+		mux.HandleFunc("POST /api/v1/mcp/integrations/{id}/refresh", h.refreshExternalMCPIntegrationTools)
 		mux.HandleFunc("PUT /api/v1/mcp/integrations/{id}/tools/{toolName}", h.setExternalMCPIntegrationToolEnabled)
 		mux.HandleFunc("GET /api/v1/mcp/tokens", h.listMCPTokens)
 		mux.HandleFunc("POST /api/v1/mcp/tokens", h.createMCPToken)
