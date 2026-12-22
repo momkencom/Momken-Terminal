@@ -2,7 +2,7 @@
 
 **Branch:** feat/mcp-integration-marketplace
 **Base:** main
-**Status:** Phase 0 — scope and trust boundaries documented
+**Status:** Phase 1 in progress — persistence schema and owner-scoped read/disconnect/tool-policy APIs added; remote connection creation remains gated on endpoint policy.
 
 ## Phase 0 — Contract
 - [x] Confirm the distinction between Momken's MCP server, Local MCP Servers (stdio), and outbound external MCP clients.
@@ -11,9 +11,9 @@
 - [ ] Verify GitHub and Gmail remote MCP endpoint/auth contracts from authoritative provider documentation before shipping catalog entries.
 
 ## Phase 1 — Persistence and endpoint policy
-- [ ] Add the next ordered PostgreSQL migration for owner-scoped connections, encrypted credentials, discovered tools and per-tool allowlists.
+- [x] Add migration 032 for owner-scoped connections, encrypted credential ciphertext storage, discovered tools and per-tool enablement.
 - [ ] Add strict endpoint validation, DNS pinning, redirect rejection and SSRF regression tests.
-- [ ] Add authenticated owner-scoped list/create/update/delete APIs. Secret fields are write-only.
+- [ ] Complete authenticated owner-scoped create/update APIs with write-only secrets. (List, disconnect, tool listing and tool enable/disable routes are implemented.)
 
 ## Phase 2 — MCP client runtime
 - [ ] Verify the pinned Go SDK client/Streamable HTTP API and add a bounded, cancellation-aware client wrapper.
