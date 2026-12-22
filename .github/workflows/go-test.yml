@@ -69,3 +69,10 @@ jobs:
         run: make --no-print-directory help
       - name: Check patch whitespace
         run: git diff --check
+      - name: Validate production Compose configuration
+        run: |
+          cp .env.production.example .env.production
+          sed -i 's/replace-with-a-random-hex-password/ci-only-password-not-for-production/' .env.production
+          sed -i 's/64-hex-characters/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef/g' .env.production
+          sed -i 's/replace-with-a-long-random-password/ci-only-local-admin-password/' .env.production
+          docker compose --env-file .env.production -f deploy/production/compose.yaml config --quiet
