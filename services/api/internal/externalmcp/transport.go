@@ -39,4 +39,3 @@ func NewMCPClient() *mcp.Client {
 		Capabilities: &mcp.ClientCapabilities{},
 	})
 }
-
