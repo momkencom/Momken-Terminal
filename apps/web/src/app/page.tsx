@@ -21,6 +21,7 @@ import { useTheme } from "next-themes";
 import { toast } from "sonner";
 import { MCPTokenManager } from "@/components/mcp-token-manager";
 import { LocalMCPManager } from "@/components/local-mcp-manager";
+import { ExternalMCPIntegrations } from "@/components/external-mcp-integrations";
 import { OAuthConnectionsManager } from "@/components/oauth-connections-manager";
 import { EmailDeliverySettings } from "@/components/email-delivery-settings";
 import { AgentManager } from "@/components/agent-manager";
@@ -1020,6 +1021,7 @@ export default function Home() {
               <div className="space-y-6">
                 <MCPTokenManager locale={locale} />
                 <LocalMCPManager locale={locale} />
+                <ExternalMCPIntegrations locale={locale} />
               </div>
             ) : section === "secrets" || section === "environment" ? (
               <SecretsManager locale={locale} view={section} />
