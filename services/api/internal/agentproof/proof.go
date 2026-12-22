@@ -17,7 +17,7 @@ const (
 	ProtocolVersion = "momken-agent-proof-v1"
 	NonceBytes      = 24
 	MaxRequestURI   = 8 << 10
-	DefaultClockSkew = 2 * time.Minute
+	DefaultClockSkew  = 2 * time.Minute
 )
 
 var (
@@ -77,6 +77,10 @@ func SigningBytes(message Message) ([]byte, error) {
 		[]byte(message.Nonce),
 		bodyHash[:],
 	}
+	return encodeFields(fields...), nil
+}
+
+func encodeFields(fields ...[]byte) []byte {
 	size := 0
 	for _, field := range fields {
 		size += 4 + len(field)
@@ -88,7 +92,7 @@ func SigningBytes(message Message) ([]byte, error) {
 		encoded = append(encoded, length[:]...)
 		encoded = append(encoded, field...)
 	}
-	return encoded, nil
+	return encoded
 }
 
 func Sign(message Message, privateKey ed25519.PrivateKey) (Proof, error) {
