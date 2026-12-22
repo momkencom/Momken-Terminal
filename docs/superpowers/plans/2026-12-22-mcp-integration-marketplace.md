@@ -38,7 +38,7 @@
 - [ ] Run production Compose build/config and a real staging deploy against a disposable database/host before production rollout.
 
 ## Verification
-- Security transport: unit tests cover public/private/reserved IPv4 and IPv6 addresses, mixed DNS answers, resolver errors, and unsafe URL forms. The transport/API CI passed on commit 7ba7a763; deployment changes require a fresh CI run.
+- Security transport: unit tests cover public/private/reserved IPv4 and IPv6 addresses, mixed DNS answers, resolver errors, and unsafe URL forms. Both Go API and Go tests workflows passed on commit `c5ee4995d4e9477696a28634f292cec92d728163`, including formatting, tests, race detector, vet and Linux Agent artifact verification. The follow-up Makefile path-hardening commit requires its own CI run.
 - API: focused package tests, then `cd services/api && go test ./... && go vet ./...`.
 - Web: `cd apps/web && npm test && npm run lint && npx tsc --noEmit && npm run build`.
 - Integration: use a local test MCP server and a separate test database; cover SSRF, DNS rebinding, auth leakage, cross-owner access, replay, timeout and oversized payloads.
