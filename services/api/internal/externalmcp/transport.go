@@ -3,7 +3,6 @@ package externalmcp
 import (
 	"context"
 	"errors"
-	"net/http"
 	"strings"
 
 	"github.com/dawoodalbarakani/momken-terminal/services/api/internal/safehttp"
@@ -41,11 +40,3 @@ func NewMCPClient() *mcp.Client {
 	})
 }
 
-// HTTPClientFromTransport is intentionally narrow and exists for package tests
-// and diagnostics; callers should not replace its transport or TLS settings.
-func HTTPClientFromTransport(transport *mcp.StreamableClientTransport) *http.Client {
-	if transport == nil {
-		return nil
-	}
-	return transport.HTTPClient
-}
