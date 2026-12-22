@@ -22,6 +22,7 @@ const (
 	CapabilityServiceManagement   DeviceCapability = "service.manage"
 	CapabilitySSHTunnel           DeviceCapability = "ssh.tunnel"
 	CapabilityLocalMCP            DeviceCapability = "local_mcp.execute"
+	CapabilityPrivilegedOperation DeviceCapability = "privileged.execute"
 )
 
 var agentCapabilityRegistry = map[DeviceCapability]struct{}{
@@ -34,6 +35,9 @@ var agentCapabilityRegistry = map[DeviceCapability]struct{}{
 	CapabilityDockerManagement:    {},
 	CapabilityServiceManagement:   {},
 	CapabilityLocalMCP:            {},
+	// Privileged requests are transported only through the unprivileged Agent
+	// to its local root broker; SSH must never be treated as an equivalent path.
+	CapabilityPrivilegedOperation: {},
 }
 
 var sshCapabilityRegistry = map[DeviceCapability]struct{}{
@@ -72,6 +76,8 @@ func capabilityForAgentTask(kind string) (DeviceCapability, bool) {
 		return CapabilityCommandExecution, true
 	case "local_mcp_discover", "local_mcp_call":
 		return CapabilityLocalMCP, true
+	case "privileged_operation":
+		return CapabilityPrivilegedOperation, true
 	default:
 		return "", false
 	}
@@ -153,6 +159,12 @@ func usesAgentChannel(host terminal.HostConfig, requested ...DeviceCapability) b
 
 func shouldFallbackToSSH(err error) bool {
 	return errors.Is(err, errAgentUnavailable) || errors.Is(err, errAgentCapabilityUnsupported)
+}
+
+// shouldFallbackToSSHForCapability prevents transport fallback when SSH cannot
+// provide the requested capability (notably privileged broker execution).
+func shouldFallbackToSSHForCapability(err error, capability DeviceCapability) bool {
+	return sshSupportsCapability(capability) && shouldFallbackToSSH(err)
 }
 
 func (h *Handler) preferredDeviceChannel(ctx context.Context, userID, hostID string) (string, error) {
