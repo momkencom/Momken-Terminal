@@ -100,7 +100,7 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 echo "Downloading Momken Terminal $INSTANCE_LABEL Agent ($ARCH)..."
-curl --proto "=https,http" --tlsv1.2 -fsSL "$BINARY_URL" -o "$TMP/agent"
+curl --proto "=https,http" --proto-redir "=https" --tlsv1.2 -fsSL "$BINARY_URL" -o "$TMP/agent"
 chmod 0755 "$TMP/agent"
 install -d -m 0755 /usr/local/bin
 install -m 0755 "$TMP/agent" "$BINARY"
