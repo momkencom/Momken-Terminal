@@ -33,7 +33,7 @@ A self-hostable, web-first infrastructure workspace inspired by modern SSH clien
 
 1. Copy `.env.example` to `.env` and set a random PostgreSQL password plus a 32-byte encryption key (`openssl rand -hex 32`). Keep `.env` private; it is git-ignored.
 2. Start PostgreSQL 17 on `127.0.0.1:5433` (the development server uses an isolated `momken-terminal-postgres` container and `momken-terminal-pgdata` volume).
-3. Apply all SQL migrations in services/api/migrations in numeric order (001–014).
+3. Apply every SQL migration in `services/api/migrations` in numeric order, from `001` through the latest numbered migration (currently `031`). Recheck this directory when updating the application; do not stop at an older migration number.
 4. Start the API: `cd services/api && go run ./cmd/api`.
 5. Start the web app: `cd apps/web && npm install && npm run dev`.
 
