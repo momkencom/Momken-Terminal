@@ -115,7 +115,7 @@ smoke: check-docker ## Verify local reverse-proxy target and public HTTPS endpoi
 
 deploy: check-env ## Backup existing DB, build, deploy, wait for health, and smoke-test
 	@if $(COMPOSE) ps --status running -q db | grep -q .; then \
-		./deploy/scripts/backup-production-db.sh; \
+		$(ROOT_DIR)/deploy/scripts/backup-production-db.sh; \
 	else \
 		echo "No running production database detected; skipping pre-deploy backup."; \
 	fi
