@@ -80,7 +80,12 @@ func TestSelectDeviceChannelByCapability(t *testing.T) {
 		{"SSH device uses SSH", "ssh", true, CapabilityCommandExecution, "ssh", nil},
 		{"SSH device supports port forwarding", "ssh", true, CapabilitySSHTunnel, "ssh", nil},
 		{"Agent-only offline remains on Agent and reports unavailable", "agent", false, CapabilityFilesystemRead, "agent", errAgentUnavailable},
+		{"Agent-only supports local MCP when online", "agent", true, CapabilityLocalMCP, "agent", nil},
+		{"Agent-only local MCP reports unavailable when offline", "agent", false, CapabilityLocalMCP, "agent", errAgentUnavailable},
 		{"Agent-only unsupported capability is typed", "agent", true, CapabilitySSHTunnel, "agent", errAgentCapabilityUnsupported},
+		{"SSH-only rejects Agent-only local MCP capability", "ssh", true, CapabilityLocalMCP, "", errDeviceCapabilityUnsupported},
+		{"hybrid prefers Agent for local MCP", "hybrid", true, CapabilityLocalMCP, "agent", nil},
+		{"hybrid does not fall back to unsupported SSH for local MCP", "hybrid", false, CapabilityLocalMCP, "agent", errAgentUnavailable},
 		{"unknown capability is rejected", "hybrid", true, DeviceCapability("unknown"), "", errDeviceCapabilityUnsupported},
 	}
 	for _, tc := range cases {
