@@ -30,9 +30,16 @@
 - [ ] Add account-level connect and discovered-tool allowlist management. (Registration and disconnect are available; remote connection and tool discovery remain disabled.)
 - [ ] Verify Arabic RTL, English LTR, mobile, desktop, keyboard and loading/error/empty states. (Basic bilingual RTL/LTR registration, loading, empty and error states are implemented; full responsive/accessibility verification remains.)
 
+## Deployment preparation
+- [x] Fix legacy migration baselining so existing schemas are marked through migration 031 only; migration 032 and later files remain eligible to execute.
+- [x] Make the production backup path portable/configurable and ensure the Makefile invokes it from the repository root.
+- [x] Add deployment preflight checks requiring the MCP public origin to exactly match the deployment URL and requiring a valid bootstrap email.
+- [x] Document production DNS/TLS, environment, SSH known_hosts, health/smoke, backup/restore and rollback checks.
+- [ ] Run production Compose build/config and a real staging deploy against a disposable database/host before production rollout.
+
 ## Verification
-- Security transport: unit tests cover public/private/reserved IPv4 and IPv6 addresses, mixed DNS answers, resolver errors, and unsafe URL forms. CI for the new transport commit is pending.
+- Security transport: unit tests cover public/private/reserved IPv4 and IPv6 addresses, mixed DNS answers, resolver errors, and unsafe URL forms. The transport/API CI passed on commit 7ba7a763; deployment changes require a fresh CI run.
 - API: focused package tests, then `cd services/api && go test ./... && go vet ./...`.
 - Web: `cd apps/web && npm test && npm run lint && npx tsc --noEmit && npm run build`.
 - Integration: use a local test MCP server and a separate test database; cover SSRF, DNS rebinding, auth leakage, cross-owner access, replay, timeout and oversized payloads.
-- Do not deploy production as part of this feature.
+- Do not deploy production as part of this feature. The external MCP marketplace remains registration-only until runtime and security phases are complete.
