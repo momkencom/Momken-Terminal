@@ -83,6 +83,10 @@ func TestSelectDeviceChannelByCapability(t *testing.T) {
 		{"Agent-only offline remains on Agent and reports unavailable", "agent", false, CapabilityFilesystemRead, "agent", errAgentUnavailable},
 		{"Agent-only supports local MCP when online", "agent", true, CapabilityLocalMCP, "agent", nil},
 		{"Agent-only local MCP reports unavailable when offline", "agent", false, CapabilityLocalMCP, "agent", errAgentUnavailable},
+		{"Agent-only privileged broker capability is available online", "agent", true, CapabilityPrivilegedOperation, "agent", nil},
+		{"Agent-only privileged broker capability reports offline", "agent", false, CapabilityPrivilegedOperation, "agent", errAgentUnavailable},
+		{"hybrid privileged broker capability never falls back to SSH", "hybrid", false, CapabilityPrivilegedOperation, "agent", errAgentUnavailable},
+		{"SSH-only device cannot provide privileged broker capability", "ssh", true, CapabilityPrivilegedOperation, "", errDeviceCapabilityUnsupported},
 		{"Agent-only unsupported capability is typed", "agent", true, CapabilitySSHTunnel, "agent", errAgentCapabilityUnsupported},
 		{"SSH-only rejects Agent-only local MCP capability", "ssh", true, CapabilityLocalMCP, "", errDeviceCapabilityUnsupported},
 		{"hybrid prefers Agent for local MCP", "hybrid", true, CapabilityLocalMCP, "agent", nil},
@@ -119,6 +123,7 @@ func TestAgentTaskCapabilityRegistry(t *testing.T) {
 		"job_exec":           CapabilityCommandExecution,
 		"local_mcp_discover": CapabilityLocalMCP,
 		"local_mcp_call":     CapabilityLocalMCP,
+		"privileged_operation": CapabilityPrivilegedOperation,
 	}
 	for task, want := range cases {
 		if got, ok := capabilityForAgentTask(task); !ok || got != want {
@@ -127,6 +132,17 @@ func TestAgentTaskCapabilityRegistry(t *testing.T) {
 	}
 	if _, ok := capabilityForAgentTask("future_unknown_task"); ok {
 		t.Fatal("unknown Agent task was treated as supported")
+	}
+}
+
+func TestPrivilegedCapabilityNeverFallsBackToSSH(t *testing.T) {
+	for _, err := range []error{errAgentUnavailable, errAgentCapabilityUnsupported} {
+		if shouldFallbackToSSHForCapability(err, CapabilityPrivilegedOperation) {
+			t.Fatalf("privileged capability unexpectedly permits SSH fallback for %v", err)
+		}
+	}
+	if !shouldFallbackToSSHForCapability(errAgentUnavailable, CapabilityFilesystemRead) {
+		t.Fatal("ordinary filesystem capability should retain hybrid SSH fallback")
 	}
 }
 
