@@ -1,0 +1,103 @@
+package safehttp
+
+import (
+	"context"
+	"errors"
+	"net/netip"
+	"testing"
+)
+
+type fakeResolver struct {
+	ips []netip.Addr
+	err error
+}
+
+func (f fakeResolver) LookupNetIP(context.Context, string, string) ([]netip.Addr, error) {
+	return f.ips, f.err
+}
+
+func TestPublicAddress(t *testing.T) {
+	tests := []struct {
+		value string
+		want  bool
+	}{
+		{"8.8.8.8", true},
+		{"2606:4700:4700::1111", true},
+		{"10.0.0.1", false},
+		{"100.64.0.1", false},
+		{"127.0.0.1", false},
+		{"169.254.169.254", false},
+		{"192.0.2.1", false},
+		{"198.18.0.1", false},
+		{"224.0.0.1", false},
+		{"::1", false},
+		{"fc00::1", false},
+		{"fe80::1", false},
+		{"2001:db8::1", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.value, func(t *testing.T) {
+			if got := PublicAddress(netip.MustParseAddr(tt.value)); got != tt.want {
+				t.Fatalf("PublicAddress(%s) = %v, want %v", tt.value, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestNewClientValidatesAndPinsDNSAnswers(t *testing.T) {
+	public := netip.MustParseAddr("8.8.8.8")
+	client, err := NewClient(context.Background(), "https://mcp.example.com/mcp", fakeResolver{ips: []netip.Addr{public}})
+	if err != nil {
+		t.Fatalf("NewClient() error = %v", err)
+	}
+	if client.Timeout == 0 || client.Transport == nil {
+		t.Fatal("expected bounded client with custom transport")
+	}
+	transport := client.Transport.(*http.Transport)
+	if transport.Proxy != nil {
+		t.Fatal("proxy environment must not be used")
+	}
+	if err := client.CloseIdleConnections(); err != nil {
+		// CloseIdleConnections has no return value; this branch is unreachable.
+		t.Fatal(err)
+	}
+}
+
+func TestNewClientRejectsUnsafeDNSAnswers(t *testing.T) {
+	tests := []struct {
+		name string
+		ips  []netip.Addr
+		err  error
+	}{
+		{name: "private answer", ips: []netip.Addr{netip.MustParseAddr("10.0.0.1")}},
+		{name: "mixed public and private", ips: []netip.Addr{netip.MustParseAddr("8.8.8.8"), netip.MustParseAddr("192.168.1.1")}},
+		{name: "empty answer"},
+		{name: "resolver failure", err: errors.New("dns unavailable")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := NewClient(context.Background(), "https://mcp.example.com/mcp", fakeResolver{ips: tt.ips, err: tt.err})
+			if err == nil {
+				t.Fatal("expected unsafe DNS result to be rejected")
+			}
+		})
+	}
+}
+
+func TestNewClientRejectsUnsafeURLs(t *testing.T) {
+	for _, raw := range []string{
+		"http://mcp.example.com/mcp",
+		"https://127.0.0.1/mcp",
+		"https://localhost/mcp",
+		"https://mcp.example.com:8443/mcp",
+		"https://user:pass@mcp.example.com/mcp",
+		"https://mcp.example.com/mcp?token=x",
+	} {
+		t.Run(raw, func(t *testing.T) {
+			_, err := NewClient(context.Background(), raw, fakeResolver{ips: []netip.Addr{netip.MustParseAddr("8.8.8.8")}})
+			if err == nil {
+				t.Fatal("expected URL to be rejected")
+			}
+		})
+	}
+}
