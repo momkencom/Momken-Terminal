@@ -22,6 +22,7 @@ func TestAllMCPReadWriteToolsAdvertiseTheirRequiredScopes(t *testing.T) {
 		"compose_preview_list": "read", "compose_preview_render": "read", "compose_preview_audit": "read",
 		"local_mcp_servers_list": "read", "local_mcp_server_tools_list": "read",
 		"external_mcp_integrations_list": "read", "external_mcp_integration_tools_list": "read",
+		"external_mcp_integration_tool_set_enabled": "write",
 		"upload_file": "write", "write_file": "write", "sftp_write": "write", "sftp_delete": "write",
 		"sftp_rename": "write", "sftp_mkdir": "write", "ssh_keys_create": "write", "ssh_key_delete": "write",
 		"ssh_key_install": "write", "host_key_trust": "write", "host_key_untrust": "write", "agent_enrollment_create": "write",
