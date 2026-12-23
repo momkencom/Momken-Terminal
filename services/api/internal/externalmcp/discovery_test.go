@@ -10,7 +10,7 @@ import (
 func TestNormalizeDiscoveredTool(t *testing.T) {
 	t.Run("accepts object schema", func(t *testing.T) {
 		got, err := normalizeDiscoveredTool("lookup", "Find a record", map[string]any{
-			"type": "object",
+			"type":       "object",
 			"properties": map[string]any{"id": map[string]any{"type": "string"}},
 		})
 		if err != nil {
