@@ -118,7 +118,6 @@ func TestNewClientRejectsUnsafeURLs(t *testing.T) {
 	}
 }
 
-
 func TestBoundedResponseBodyRejectsOversizedPayload(t *testing.T) {
 	body := &boundedResponseBody{
 		ReadCloser: io.NopCloser(strings.NewReader("12345")),
