@@ -19,6 +19,7 @@ type Integration = {
   state: string;
   created_at: string;
 };
+type IntegrationTool = { name: string; description: string; input_schema: Record<string, unknown>; enabled: boolean };
 
 export function ExternalMCPIntegrations({ locale }: Props) {
   const ar = locale === "ar";
@@ -26,6 +27,8 @@ export function ExternalMCPIntegrations({ locale }: Props) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [busyID, setBusyID] = useState("");
+  const [toolsByID, setToolsByID] = useState<Record<string, IntegrationTool[]>>({});
+  const [expandedID, setExpandedID] = useState("");
   const [providerKey, setProviderKey] = useState("custom");
   const [displayName, setDisplayName] = useState("");
   const [endpointURL, setEndpointURL] = useState("");
@@ -69,6 +72,56 @@ export function ExternalMCPIntegrations({ locale }: Props) {
       toast.error(error instanceof Error ? error.message : "Could not register integration");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function discoverTools(item: Integration) {
+    setBusyID(item.id);
+    try {
+      const response = await fetch(`/api/v1/mcp/integrations/${item.id}/refresh`, { method: "POST" });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error ?? "Could not discover MCP tools");
+      setToolsByID((current) => ({ ...current, [item.id]: (body.tools ?? []).map((tool: IntegrationTool) => ({ ...tool, enabled: false })) }));
+      setExpandedID(item.id);
+      toast.success(ar ? `تم اكتشاف ${body.tool_count ?? 0} أداة` : `Discovered ${body.tool_count ?? 0} tools`);
+      await refresh();
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Tool discovery failed");
+    } finally {
+      setBusyID("");
+    }
+  }
+
+  async function loadTools(item: Integration) {
+    setBusyID(item.id);
+    try {
+      const response = await fetch(`/api/v1/mcp/integrations/${item.id}/tools`, { cache: "no-store" });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error ?? "Could not load MCP tools");
+      setToolsByID((current) => ({ ...current, [item.id]: body as IntegrationTool[] }));
+      setExpandedID(item.id);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not load MCP tools");
+    } finally {
+      setBusyID("");
+    }
+  }
+
+  async function setToolEnabled(item: Integration, tool: IntegrationTool) {
+    const key = `${item.id}:${tool.name}`;
+    setBusyID(key);
+    try {
+      const response = await fetch(`/api/v1/mcp/integrations/${item.id}/tools/${encodeURIComponent(tool.name)}`, {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: !tool.enabled }),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error ?? "Could not update tool policy");
+      setToolsByID((current) => ({ ...current, [item.id]: (current[item.id] ?? []).map((entry) => entry.name === tool.name ? { ...entry, enabled: body.enabled } : entry) }));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not update tool policy");
+    } finally {
+      setBusyID("");
     }
   }
 
@@ -131,7 +184,7 @@ export function ExternalMCPIntegrations({ locale }: Props) {
           <div className="flex items-center justify-between gap-3">
             <div>
               <CardTitle>{ar ? "التكاملات المسجلة" : "Registered integrations"}</CardTitle>
-              <CardDescription>{ar ? "الحالة الحالية لا تعني أن خادم المزوّد تم الاتصال به." : "The current state does not mean the provider server has been contacted."}</CardDescription>
+              <CardDescription>{ar ? "يمكنك تحديث قائمة الأدوات وإدارة السماح لكل أداة." : "Refresh discovered tools and manage the allowlist for each tool."}</CardDescription>
             </div>
             <Button size="icon" variant="outline" onClick={() => void refresh()} aria-label={ar ? "تحديث" : "Refresh"}><RefreshCw className="size-4" /></Button>
           </div>
@@ -145,10 +198,20 @@ export function ExternalMCPIntegrations({ locale }: Props) {
                   <div className="flex flex-wrap items-center gap-2">
                     <Globe2 className="size-4" />
                     <p className="font-medium">{item.display_name}</p>
-                    <Badge variant="secondary">{ar ? "بانتظار الإعداد" : item.state.replaceAll("_", " ")}</Badge>
+                    <Badge variant="secondary">{item.state.replaceAll("_", " ")}</Badge>
                   </div>
                   <p className="break-all text-xs text-muted-foreground" dir="ltr">{item.endpoint_url}</p>
                   <p className="text-xs text-muted-foreground">{item.provider_key} · {item.transport} · {item.auth_mode}</p>
+                  <div className="flex flex-wrap gap-2 pt-2">
+                    <Button size="sm" variant="outline" disabled={busyID === item.id} onClick={() => void discoverTools(item)}><RefreshCw className="me-1 size-3.5" />{ar ? "اكتشاف الأدوات" : "Discover tools"}</Button>
+                    <Button size="sm" variant="ghost" disabled={busyID === item.id} onClick={() => expandedID === item.id ? setExpandedID("") : void loadTools(item)}>{ar ? "عرض الأدوات" : "View tools"}</Button>
+                  </div>
+                  {expandedID === item.id && <div className="mt-3 space-y-2 rounded-md bg-muted/40 p-3">
+                    {(toolsByID[item.id] ?? []).length === 0 ? <p className="text-xs text-muted-foreground">{ar ? "لا توجد أدوات مكتشفة بعد." : "No tools discovered yet."}</p> : (toolsByID[item.id] ?? []).map((tool) => <div key={tool.name} className="flex flex-wrap items-start justify-between gap-2 border-b pb-2 last:border-0 last:pb-0">
+                      <div className="min-w-0"><p className="break-all text-sm font-medium">{tool.name}</p><p className="text-xs text-muted-foreground">{tool.description}</p></div>
+                      <Button size="sm" variant={tool.enabled ? "default" : "outline"} disabled={busyID === `${item.id}:${tool.name}`} onClick={() => void setToolEnabled(item, tool)}>{tool.enabled ? (ar ? "مفعّلة" : "Enabled") : (ar ? "تفعيل" : "Enable")}</Button>
+                    </div>)}
+                  </div>}
                 </div>
                 <Button size="icon" variant="ghost" disabled={busyID === item.id} onClick={() => void removeIntegration(item)} aria-label={ar ? "حذف" : "Delete"}>
                   <Trash2 className="size-4" />
