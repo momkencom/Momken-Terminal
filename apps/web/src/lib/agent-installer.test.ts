@@ -17,3 +17,10 @@ test("Agent installer still allows an explicit server override", () => {
 test("legacy production hostname remains a supported production instance", () => {
   assert.match(installer, /terminal\.momken\.com\|terminal\.barakani\.com\) INSTANCE="production"/);
 });
+
+test("Agent installer derives its client systemd service from APP_NAME", () => {
+  assert.match(installer, /--app-name/);
+  assert.match(installer, /APP_SLUG=/);
+  assert.match(installer, /SERVICE="\$\{APP_SLUG\}-agent\.service"/);
+  assert.match(installer, /Description=\$APP_NAME \$INSTANCE_LABEL Connector Agent/);
+});
