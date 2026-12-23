@@ -70,7 +70,9 @@ func (h *Handler) createAgentEnrollment(w http.ResponseWriter, r *http.Request) 
 	}
 	if in.Name == "" {
 		in.Name = strings.TrimSpace(h.appName)
-		if in.Name == "" { in.Name = "Momken Terminal" }
+		if in.Name == "" {
+			in.Name = "Momken Terminal"
+		}
 	}
 	userID, err := h.localUserID(r.Context())
 	if err != nil {
@@ -100,7 +102,9 @@ func (h *Handler) createAgentEnrollment(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	appName := strings.TrimSpace(h.appName)
-	if appName == "" { appName = "Momken Terminal" }
+	if appName == "" {
+		appName = "Momken Terminal"
+	}
 	writeJSON(w, http.StatusCreated, map[string]any{"code": code, "expires_in": 600, "server_url": h.mcpPublicOrigin, "app_name": appName, "install_command": fmt.Sprintf("momken-terminal-agent enroll --server %s --code %s", h.mcpPublicOrigin, code)})
 }
 
