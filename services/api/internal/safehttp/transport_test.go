@@ -4,10 +4,10 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
-	"net/http"
 	"io"
-	"strings"
+	"net/http"
 	"net/netip"
+	"strings"
 	"testing"
 )
 
@@ -60,7 +60,14 @@ func TestNewClientValidatesAndPinsDNSAnswers(t *testing.T) {
 	if client.Timeout == 0 || client.Transport == nil {
 		t.Fatal("expected bounded client with custom transport")
 	}
-	transport := client.Transport.(*http.Transport)
+	wrapper, ok := client.Transport.(boundedRoundTripper)
+	if !ok {
+		t.Fatal("expected response-size limiting transport wrapper")
+	}
+	transport, ok := wrapper.base.(*http.Transport)
+	if !ok {
+		t.Fatal("expected pinned HTTP transport")
+	}
 	if transport.Proxy != nil {
 		t.Fatal("proxy environment must not be used")
 	}
