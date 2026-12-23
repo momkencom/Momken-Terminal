@@ -594,7 +594,7 @@ export default function Home() {
       if (!response.ok) throw new Error(result.error ?? t.saveError);
       setHosts((current) => [...current, result as Host]);
       setAgentHostToLink((result as Host).id);
-      setSection("connect");
+      navigate("connect");
       setShowAddHost(false);
       setSelectedKeyID("");
       setSelectedJumpHostID("");
@@ -966,7 +966,7 @@ export default function Home() {
                 hosts={agentHosts}
                 locale={locale}
                 initialHostID={preferredDeviceHost}
-                onAddHost={() => { setSection("hosts"); setShowAddHost(true); }}
+                onAddHost={() => { navigate("hosts"); setShowAddHost(true); }}
                 onBack={() => navigate("hosts")}
               />
             ) : section === "files" ? (
@@ -1029,20 +1029,20 @@ export default function Home() {
                   }}
                   onOpenOverview={(id) => {
                     setPreferredDeviceHost(id);
-                    setSection("device");
+                    navigate("device");
                   }}
                 />
               </div>
             ) : section === "device" || section === "docker" || section === "databases" || section === "processes" ? (
               <DeviceOperations hosts={agentHosts} locale={locale} view={section} initialHostID={preferredDeviceHost} onBack={() => navigate("hosts")} onNavigate={(next, hostID) => {
                 setPreferredDeviceHost(hostID);
-                setSection(next);
+                navigate(next);
               }} />
             ) : section === "connect" ? (
               <AgentManager
               locale={locale}
               initialHostID={agentHostToLink}
-              onAddSSHDevice={() => { setSection("hosts"); setShowAddHost(true); }}
+              onAddSSHDevice={() => { navigate("hosts"); setShowAddHost(true); }}
             />
             ) : section === "agents" ? (
               <div className="space-y-6">
