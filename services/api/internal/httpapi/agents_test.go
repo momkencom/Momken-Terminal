@@ -1,8 +1,6 @@
 package httpapi
 
-import (
-	"testing"
-)
+import "testing"
 
 func TestValidateAgentEnrollmentTargetRequiresExistingSSHOnlyDevice(t *testing.T) {
 	cases := []struct {
