@@ -22,7 +22,7 @@ export function WorkspacePageHeader({
   actions,
 }: WorkspacePageHeaderProps) {
   return (
-    <section className="flex flex-col justify-between gap-4 rounded-xl border bg-card px-4 py-4 shadow-sm shadow-foreground/[0.02] sm:px-5 lg:flex-row lg:items-center lg:px-6">
+    <section className="flex flex-col justify-between gap-4 rounded-lg border border-border/80 bg-card px-4 py-4 shadow-sm shadow-black/[0.03] sm:px-5 lg:flex-row lg:items-center lg:px-6">
       <div className="min-w-0 space-y-2">
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <span
