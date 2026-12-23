@@ -27,4 +27,3 @@ func TestValidateAgentEnrollmentTargetRequiresExistingSSHOnlyDevice(t *testing.T
 		})
 	}
 }
-
