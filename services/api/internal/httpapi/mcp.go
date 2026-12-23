@@ -36,23 +36,25 @@ import (
 type externalMCPIntegrationInput struct {
 	IntegrationID string `json:"integration_id" jsonschema:"ID returned by external_mcp_integrations_list"`
 }
+
 type externalMCPIntegrationRecord struct {
-	ID string `json:"id"`
-	ProviderKey string `json:"provider_key"`
-	DisplayName string `json:"display_name"`
-	EndpointURL string `json:"endpoint_url"`
-	Transport string `json:"transport"`
-	AuthMode string `json:"auth_mode"`
-	State string `json:"state"`
+	ID              string     `json:"id"`
+	ProviderKey     string     `json:"provider_key"`
+	DisplayName     string     `json:"display_name"`
+	EndpointURL     string     `json:"endpoint_url"`
+	Transport       string     `json:"transport"`
+	AuthMode        string     `json:"auth_mode"`
+	State           string     `json:"state"`
 	LastHandshakeAt *time.Time `json:"last_handshake_at,omitempty"`
-	LastErrorCode string `json:"last_error_code,omitempty"`
+	LastErrorCode   string     `json:"last_error_code,omitempty"`
 }
+
 type externalMCPToolRecord struct {
-	Name string `json:"name"`
-	Description string `json:"description"`
-	InputSchema json.RawMessage `json:"input_schema"`
-	Enabled bool `json:"enabled"`
-	DiscoveredAt time.Time `json:"discovered_at"`
+	Name         string          `json:"name"`
+	Description  string          `json:"description"`
+	InputSchema  json.RawMessage `json:"input_schema"`
+	Enabled      bool            `json:"enabled"`
+	DiscoveredAt time.Time       `json:"discovered_at"`
 }
 
 type localMCPServerListInput struct{}
