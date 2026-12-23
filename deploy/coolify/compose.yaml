@@ -26,6 +26,7 @@ services:
       CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:?Set a 64-character hex key in Coolify}
       MCP_ADMIN_KEY: ${MCP_ADMIN_KEY:-}
       MCP_PUBLIC_ORIGIN: ${MCP_PUBLIC_ORIGIN:?Set the exact public app origin in Coolify}
+      APP_NAME: ${APP_NAME:-Momken Terminal}
       LOCAL_USER_EMAIL: ${LOCAL_USER_EMAIL:-admin@momken.com}
       LOCAL_ADMIN_PASSWORD: ${LOCAL_ADMIN_PASSWORD:-}
       REGISTRATION_MODE: ${REGISTRATION_MODE:-closed}
