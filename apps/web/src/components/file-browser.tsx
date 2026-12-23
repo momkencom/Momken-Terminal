@@ -666,8 +666,12 @@ export function FileBrowser({
                 </TableHeader>
                 <TableBody>
                   {parts.length > 0 && (
-                    <TableRow className="cursor-pointer" onClick={parentPath}>
-                      <TableCell className="font-medium">..</TableCell>
+                    <TableRow>
+                      <TableCell>
+                        <Button type="button" variant="ghost" className="h-auto justify-start px-0 py-0 font-medium" onClick={parentPath}>
+                          ..
+                        </Button>
+                      </TableCell>
                       <TableCell>—</TableCell>
                       <TableCell className="hidden sm:table-cell">—</TableCell>
                       <TableCell>—</TableCell>
@@ -675,11 +679,7 @@ export function FileBrowser({
                     </TableRow>
                   )}
                   {entries.map((entry) => (
-                    <TableRow
-                      key={entry.path}
-                      className={entry.is_dir ? "cursor-pointer" : ""}
-                      onClick={() => entry.is_dir && goTo(entry.path)}
-                    >
+                    <TableRow key={entry.path}>
                       <TableCell>
                         <span className="flex items-center gap-2">
                           <span className="grid size-7 place-items-center rounded-md bg-muted">
@@ -689,9 +689,18 @@ export function FileBrowser({
                               <File className="size-4 text-muted-foreground" />
                             )}
                           </span>
-                          <span className="truncate font-medium">
-                            {entry.name}
-                          </span>
+                          {entry.is_dir ? (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              className="h-auto min-w-0 justify-start truncate px-0 py-0 font-medium"
+                              onClick={() => goTo(entry.path)}
+                            >
+                              {entry.name}
+                            </Button>
+                          ) : (
+                            <span className="truncate font-medium">{entry.name}</span>
+                          )}
                         </span>
                       </TableCell>
                       <TableCell className="text-xs tabular-nums text-muted-foreground">
