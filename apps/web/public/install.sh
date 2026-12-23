@@ -5,11 +5,12 @@ set -Eeuo pipefail
 SERVER_URL="${MOMKEN_TERMINAL_SERVER_URL:-https://terminal.barakani.com}"
 TOKEN=""
 INSTANCE=""
+APP_NAME="${APP_NAME:-Momken Terminal}"
 DRY_RUN=0
 
 usage() {
   cat <<'USAGE'
-Usage: install.sh --token ONE_TIME_ENROLLMENT_CODE [--server HTTPS_URL] [--instance development|production] [--dry-run]
+Usage: install.sh --token ONE_TIME_ENROLLMENT_CODE [--server HTTPS_URL] [--instance development|production] [--app-name NAME] [--dry-run]
 
 Development and production agents use separate binaries, credentials, config files,
 and systemd services, so both can run on the same Linux device.
@@ -21,6 +22,7 @@ while (($#)); do
     --token) [[ $# -ge 2 ]] || { usage >&2; exit 2; }; TOKEN="$2"; shift 2 ;;
     --server) [[ $# -ge 2 ]] || { usage >&2; exit 2; }; SERVER_URL="$2"; shift 2 ;;
     --instance) [[ $# -ge 2 ]] || { usage >&2; exit 2; }; INSTANCE="$2"; shift 2 ;;
+    --app-name) [[ $# -ge 2 ]] || { usage >&2; exit 2; }; APP_NAME="$2"; shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
@@ -28,6 +30,9 @@ while (($#)); do
 done
 
 [[ -n "$TOKEN" ]] || { echo "Missing --token" >&2; usage >&2; exit 2; }
+[[ -n "${APP_NAME//[[:space:]]/}" && ${#APP_NAME} -le 80 ]] || { echo "APP_NAME must be 1-80 non-whitespace characters" >&2; exit 2; }
+APP_SLUG="$(printf "%s" "$APP_NAME" | tr "[:upper:]" "[:lower:]" | sed -E "s/[^a-z0-9]+/-/g; s/^-+//; s/-+$//")"
+[[ -n "$APP_SLUG" ]] || { echo "APP_NAME must contain letters or numbers" >&2; exit 2; }
 [[ "$TOKEN" =~ ^mtenroll_[A-Za-z0-9_-]+$ ]] || { echo "Invalid enrollment token format" >&2; exit 2; }
 
 if [[ ! "$SERVER_URL" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[^[:space:]]*)?$ && ! "$SERVER_URL" =~ ^http://(127\.0\.0\.1|localhost)(:[0-9]+)?(/[^[:space:]]*)?$ ]]; then
@@ -65,14 +70,14 @@ if [[ "$INSTANCE" == "development" ]]; then
   BINARY="/usr/local/bin/momken-terminal-agent-dev"
   CONFIG_DIR="/etc/momken-terminal/development"
   CONFIG="$CONFIG_DIR/agent.json"
-  SERVICE="momken-terminal-agent-development.service"
+  SERVICE="${APP_SLUG}-agent-development.service"
 else
   INSTANCE_LABEL="Production"
   # Preserve the original production paths so existing installations upgrade in place.
   BINARY="/usr/local/bin/momken-terminal-agent"
   CONFIG_DIR="/etc/momken-terminal"
   CONFIG="$CONFIG_DIR/agent.json"
-  SERVICE="momken-terminal-agent.service"
+  SERVICE="${APP_SLUG}-agent.service"
 fi
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
@@ -112,7 +117,7 @@ chmod 0600 "$CONFIG"
 
 cat > "/etc/systemd/system/$SERVICE" <<UNIT
 [Unit]
-Description=Momken Terminal $INSTANCE_LABEL Connector Agent
+Description=$APP_NAME $INSTANCE_LABEL Connector Agent
 Wants=network-online.target
 After=network-online.target
 
@@ -134,7 +139,7 @@ systemctl daemon-reload
 systemctl enable "$SERVICE"
 systemctl restart "$SERVICE"
 if systemctl is-active --quiet "$SERVICE"; then
-  echo "$INSTANCE_LABEL Agent installed and running."
+  echo "$APP_NAME $INSTANCE_LABEL Agent installed and running."
   echo "Service: $SERVICE"
   echo "Config: $CONFIG"
 else
