@@ -99,7 +99,9 @@ func (h *Handler) createAgentEnrollment(w http.ResponseWriter, r *http.Request) 
 		writeError(w, 500, "could not create enrollment")
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"code": code, "expires_in": 600, "server_url": h.mcpPublicOrigin, "app_name": in.Name, "install_command": fmt.Sprintf("momken-terminal-agent enroll --server %s --code %s", h.mcpPublicOrigin, code)})
+	appName := strings.TrimSpace(h.appName)
+	if appName == "" { appName = "Momken Terminal" }
+	writeJSON(w, http.StatusCreated, map[string]any{"code": code, "expires_in": 600, "server_url": h.mcpPublicOrigin, "app_name": appName, "install_command": fmt.Sprintf("momken-terminal-agent enroll --server %s --code %s", h.mcpPublicOrigin, code)})
 }
 
 func (h *Handler) enrollAgent(w http.ResponseWriter, r *http.Request) {
