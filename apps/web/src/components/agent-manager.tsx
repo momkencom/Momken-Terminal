@@ -201,7 +201,7 @@ export function AgentManager({ locale, initialHostID = "", onAddSSHDevice }: Pro
                     ? (ar ? "جارٍ الإنشاء…" : "Creating…")
                     : (ar ? "إنشاء رابط تثبيت Agent" : "Generate Agent install link")}
                 </Button>
-                <Button variant="outline" onClick={() => { setSelectedHostID(""); void createEnrollment(); }} disabled={busy}>
+                <Button variant="outline" onClick={() => { setSelectedHostID(""); void createEnrollment(""); }} disabled={busy}>
                   {ar ? "جهاز Agent مستقل" : "Standalone Agent"}
                 </Button>
               </div>
