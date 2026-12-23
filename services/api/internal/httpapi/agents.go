@@ -139,8 +139,7 @@ func (h *Handler) enrollAgent(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, "SSH device already has an Agent channel or is no longer available")
 			return
 		}
-	}
-	else {
+	} else {
 		err = tx.QueryRowContext(r.Context(), `INSERT INTO hosts(user_id,name,hostname,port,username,auth_type,connection_type,agent_token_hash) VALUES($1,$2,'agent-managed',22,'agent','agent','agent',$3) RETURNING id::text`, userID, enrollmentName, agentprotocol.TokenHash(token)).Scan(&hostID)
 	}
 	if err != nil {
