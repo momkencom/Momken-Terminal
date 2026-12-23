@@ -143,7 +143,6 @@ func NewClient(ctx context.Context, rawURL string, resolver Resolver) (*http.Cli
 	}, nil
 }
 
-
 const maxOutboundResponseBytes = 4 << 20
 
 var errOutboundResponseTooLarge = errors.New("outbound response exceeds the configured size limit")
