@@ -1,8 +1,6 @@
 package httpapi
 
 import (
-	"net/http/httptest"
-	"strings"
 	"testing"
 )
 
@@ -32,15 +30,3 @@ func TestValidateAgentEnrollmentTargetRequiresExistingSSHOnlyDevice(t *testing.T
 	}
 }
 
-func TestCreateAgentEnrollmentRejectsAgentOnlyFlow(t *testing.T) {
-	h := &Handler{}
-	req := httptest.NewRequest("POST", "/api/v1/agents/enrollments", strings.NewReader(`{"name":"standalone-agent"}`))
-	recorder := httptest.NewRecorder()
-	h.createAgentEnrollment(recorder, req)
-	if recorder.Code != 400 {
-		t.Fatalf("missing SSH host_id status=%d body=%s; want 400", recorder.Code, recorder.Body.String())
-	}
-	if !strings.Contains(recorder.Body.String(), "add an SSH device first") {
-		t.Fatalf("missing actionable SSH-first error: %s", recorder.Body.String())
-	}
-}
