@@ -30,9 +30,9 @@ test("workspace navigation searches labels and keywords without case sensitivity
 
 test("primary workspace navigation focuses on Agent and infrastructure operations", async () => {
   const { primaryWorkspaceSections } = await import("./workspace-navigation.ts");
-  assert.deepEqual(primaryWorkspaceSections, ["connect", "hosts", "agents", "device", "docker", "databases", "processes", "secrets", "environment", "settings"]);
-  assert.equal(primaryWorkspaceSections.includes("terminal" as never), false);
-  assert.equal(primaryWorkspaceSections.includes("files" as never), false);
+  assert.deepEqual(primaryWorkspaceSections, ["connect", "hosts", "terminal", "files", "agents", "device", "docker", "databases", "processes", "secrets", "environment", "settings"]);
+  assert.equal(primaryWorkspaceSections.includes("terminal"), true);
+  assert.equal(primaryWorkspaceSections.includes("files"), true);
 });
 
 
@@ -60,9 +60,13 @@ test("secrets and environment are valid deep-linked workspace destinations", asy
 
 test("workspace destinations have stable shareable paths", () => {
   assert.equal(workspaceRouteBySection.hosts, "/devices");
+  assert.equal(workspaceRouteBySection.terminal, "/terminal");
+  assert.equal(workspaceRouteBySection.files, "/files");
   assert.equal(workspaceRouteBySection.secrets, "/security/secrets");
   assert.equal(workspaceRouteBySection.docker, "/operations/docker");
   assert.equal(getWorkspaceSectionFromURL("/devices", ""), "hosts");
+  assert.equal(getWorkspaceSectionFromURL("/terminal", ""), "terminal");
+  assert.equal(getWorkspaceSectionFromURL("/files", ""), "files");
   assert.equal(getWorkspaceSectionFromURL("/security/environment", ""), "environment");
   assert.equal(getWorkspaceSectionFromURL("/operations/processes", ""), "processes");
 });
