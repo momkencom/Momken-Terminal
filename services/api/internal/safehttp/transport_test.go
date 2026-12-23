@@ -5,6 +5,8 @@ import (
 	"crypto/tls"
 	"errors"
 	"net/http"
+	"io"
+	"strings"
 	"net/netip"
 	"testing"
 )
@@ -106,5 +108,32 @@ func TestNewClientRejectsUnsafeURLs(t *testing.T) {
 				t.Fatal("expected URL to be rejected")
 			}
 		})
+	}
+}
+
+
+func TestBoundedResponseBodyRejectsOversizedPayload(t *testing.T) {
+	body := &boundedResponseBody{
+		ReadCloser: io.NopCloser(strings.NewReader("12345")),
+		limit:      4,
+	}
+	buffer := make([]byte, 8)
+	_, err := body.Read(buffer)
+	if !errors.Is(err, errOutboundResponseTooLarge) {
+		t.Fatalf("expected oversized response error, got %v", err)
+	}
+}
+
+func TestBoundedResponseBodyAllowsPayloadAtLimit(t *testing.T) {
+	body := &boundedResponseBody{
+		ReadCloser: io.NopCloser(strings.NewReader("1234")),
+		limit:      4,
+	}
+	got, err := io.ReadAll(body)
+	if err != nil {
+		t.Fatalf("reading payload at limit: %v", err)
+	}
+	if string(got) != "1234" {
+		t.Fatalf("payload = %q, want %q", got, "1234")
 	}
 }
