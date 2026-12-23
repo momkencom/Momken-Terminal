@@ -34,7 +34,7 @@ import { getAgentEnrollmentPayload, getSSHEnrollmentCandidates } from "@/lib/dev
 type Props = { locale: "ar" | "en"; initialHostID?: string; onAddSSHDevice: () => void };
 type Enrollment = { code: string; expires_in: number; server_url: string; app_name?: string; host_id?: string };
 function shellQuote(value: string) {
-  return "\'" + value.replace(/\'/g, "\'\\\'\'") + "\'";
+  return "'" + value.replace(/'/g, "'\\''") + "'";
 }
 
 type AgentDevice = {
