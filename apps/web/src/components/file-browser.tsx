@@ -661,7 +661,7 @@ export function FileBrowser({
                     <TableHead className="w-24">
                       {locale === "ar" ? "النوع" : "Type"}
                     </TableHead>
-                    <TableHead className="w-28" />
+                    <TableHead className="w-36" />
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -718,7 +718,7 @@ export function FileBrowser({
                       </TableCell>
                       <TableCell>
                         <div
-                          className="flex items-center justify-end gap-1"
+                          className="flex max-w-36 flex-wrap items-center justify-end gap-1"
                           onClick={(event) => event.stopPropagation()}
                         >
                           {!entry.is_dir && previewKind(entry.name) && (
