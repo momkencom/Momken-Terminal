@@ -57,6 +57,12 @@ type externalMCPToolRecord struct {
 	DiscoveredAt time.Time       `json:"discovered_at"`
 }
 
+type externalMCPToolPolicyInput struct {
+	IntegrationID string `json:"integration_id" jsonschema:"ID returned by external_mcp_integrations_list"`
+	ToolName      string `json:"tool_name" jsonschema:"Exact tool name returned by external_mcp_integration_tools_list"`
+	Enabled       bool   `json:"enabled"`
+}
+
 type localMCPServerListInput struct{}
 type localMCPServerToolsInput struct {
 	ServerID string `json:"server_id" jsonschema:"ID returned by local_mcp_servers_list"`
@@ -3720,6 +3726,31 @@ func (h *Handler) newMCPServer(auth mcpAuth) *mcp.Server {
 		}
 		audit(ctx, "external_mcp_integration_tools_list", "", map[string]any{"integration_id": in.IntegrationID, "tool_count": len(out)})
 		return nil, out, nil
+	})
+	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "external_mcp_integration_tool_set_enabled", Title: "Enable or disable an external MCP tool", Description: "Change the owner-controlled allowlist state for one discovered tool on an owned external MCP integration. Requires write scope. This changes policy only and does not invoke the remote tool.", Annotations: destructive}, func(ctx context.Context, _ *mcp.CallToolRequest, in externalMCPToolPolicyInput) (*mcp.CallToolResult, map[string]any, error) {
+		if err := require("write"); err != nil {
+			return nil, nil, err
+		}
+		if strings.TrimSpace(in.IntegrationID) == "" || strings.TrimSpace(in.ToolName) == "" {
+			return nil, nil, errors.New("integration_id and tool_name are required")
+		}
+		result, err := h.db.ExecContext(ctx, `UPDATE mcp_external_integration_tools t
+			SET enabled=$1
+			FROM mcp_external_integrations i
+			WHERE t.integration_id=i.id AND i.id=$2 AND i.owner_user_id=$3
+			AND i.state='connected' AND t.tool_name=$4`, in.Enabled, in.IntegrationID, auth.userID, in.ToolName)
+		if err != nil {
+			return nil, nil, err
+		}
+		count, err := result.RowsAffected()
+		if err != nil {
+			return nil, nil, err
+		}
+		if count == 0 {
+			return nil, nil, errors.New("connected external MCP integration tool not found")
+		}
+		audit(ctx, "external_mcp_integration_tool_policy_updated", "", map[string]any{"integration_id": in.IntegrationID, "tool_name": in.ToolName, "enabled": in.Enabled})
+		return nil, map[string]any{"integration_id": in.IntegrationID, "tool_name": in.ToolName, "enabled": in.Enabled}, nil
 	})
 	addAuthenticatedMCPTool(server, resourceMetadata, &mcp.Tool{Name: "local_mcp_servers_list", Title: "List local MCP servers", Description: "List owner-configured local MCP server definitions and their server-confirmed runtime states. Does not reveal environment variables or encrypted credentials.", Annotations: readOnly}, func(ctx context.Context, _ *mcp.CallToolRequest, _ localMCPServerListInput) (*mcp.CallToolResult, []localMCPServerResponse, error) {
 		if err := require("read"); err != nil {
