@@ -3,6 +3,8 @@
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 import {
   Activity,
+  TerminalSquare,
+  FolderOpen,
   Settings,
   Boxes,
   Database,
@@ -27,6 +29,8 @@ import { EmailDeliverySettings } from "@/components/email-delivery-settings";
 import { AgentManager } from "@/components/agent-manager";
 import { DeviceOverview } from "@/components/device-overview";
 import { DeviceOperations } from "@/components/device-operations";
+import { TerminalWorkspace } from "@/components/terminal-workspace";
+import { FileBrowser } from "@/components/file-browser";
 import { SecretsManager } from "@/components/secrets-manager";
 import { WorkspacePageHeader } from "@/components/workspace-components";
 import { isApiReachable } from "@/lib/api-health";
@@ -146,7 +150,7 @@ type SSHConfigEntry = {
   proxy_jump?: string[];
 };
 type Locale = "ar" | "en";
-type Section = "hosts" | "agents" | "device" | "docker" | "databases" | "processes" | "connect" | "secrets" | "environment" | "settings";
+type Section = "hosts" | "terminal" | "files" | "agents" | "device" | "docker" | "databases" | "processes" | "connect" | "secrets" | "environment" | "settings";
 
 const copy = {
   en: {
@@ -372,6 +376,8 @@ const navGroups: {
     items: [
       { id: "connect", icon: Cloud },
       { id: "hosts", icon: Server },
+      { id: "terminal", icon: TerminalSquare },
+      { id: "files", icon: FolderOpen },
       { id: "agents", icon: Command },
     ],
   },
@@ -514,6 +520,8 @@ export default function Home() {
     getWorkspaceItem(
       [
         { id: "hosts", label: t.hosts },
+        { id: "terminal", label: t.terminal },
+        { id: "files", label: t.files },
         { id: "agents", label: t.agents },
         { id: "secrets", label: t.secrets },
         { id: "environment", label: t.environment },
@@ -531,6 +539,8 @@ export default function Home() {
     ? {
         connect: "اربط جهازاً عبر Connector Agent، وتابع حالة التسجيل والاتصال من مكان واحد.",
         hosts: t.hostDescription,
+        terminal: "جلسة طرفية تفاعلية عبر اتصال SSH موثّق أو Agent متصل.",
+        files: "تصفح الملفات البعيدة وإدارتها عبر اتصال موثّق بالجهاز.",
         agents: "إدارة وصول MCP والتكاملات المحلية وصلاحيات الأدوات المتاحة للوكلاء.",
         device: "حالة الجهاز المحدد وموارده وقنوات الاتصال المتاحة.",
         docker: "استعراض الحاويات وخدماتها وإجراءات التشغيل المصرّح بها.",
@@ -543,6 +553,8 @@ export default function Home() {
     : {
         connect: "Enroll a device with Connector Agent and track registration and connectivity in one place.",
         hosts: t.hostDescription,
+        terminal: "Interactive shell sessions over verified SSH or an online Agent connection.",
+        files: "Browse and manage remote files through a verified device connection.",
         agents: "Manage MCP access, local integrations and the tool permissions available to agents.",
         device: "Review the selected device, its resources and available connection channels.",
         docker: "Inspect containers and services, and perform explicitly authorized lifecycle actions.",
@@ -949,7 +961,22 @@ export default function Home() {
               status={apiOnline ? "online" : "offline"}
             />
 
-            {section === "hosts" ? (
+            {section === "terminal" ? (
+              <TerminalWorkspace
+                hosts={agentHosts}
+                locale={locale}
+                initialHostID={preferredDeviceHost}
+                onAddHost={() => { setSection("hosts"); setShowAddHost(true); }}
+                onBack={() => navigate("hosts")}
+              />
+            ) : section === "files" ? (
+              <FileBrowser
+                hosts={agentHosts}
+                locale={locale}
+                initialHostID={preferredDeviceHost}
+                onBack={() => navigate("hosts")}
+              />
+            ) : section === "hosts" ? (
               <div className="space-y-6">
                 <DeviceOverview
                   devices={agentHosts}
@@ -1047,8 +1074,8 @@ export default function Home() {
           {([
             { id: "connect" as const, icon: Cloud, label: t.agentConnect },
             { id: "hosts" as const, icon: Server, label: t.hosts },
-            { id: "docker" as const, icon: Boxes, label: t.docker },
-            { id: "processes" as const, icon: Activity, label: t.processes },
+            { id: "terminal" as const, icon: TerminalSquare, label: t.terminal },
+            { id: "files" as const, icon: FolderOpen, label: t.files },
             { id: "settings" as const, icon: Settings, label: t.settings },
           ]).map((item) => {
             const Icon = item.icon;
