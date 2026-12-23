@@ -77,8 +77,8 @@ export function AgentManager({ locale, initialHostID = "", onAddSSHDevice }: Pro
     ? `curl -fsSL ${serverURL}/install.sh | sudo bash -s -- --token ${enrollment.code} --app-name ${JSON.stringify(enrollment.app_name ?? "Momken Terminal")}`
     : "";
 
-  async function createEnrollment() {
-    const target = getAgentEnrollmentPayload(selectedHostID);
+  async function createEnrollment(hostID = selectedHostID) {
+    const target = getAgentEnrollmentPayload(hostID);
     if (!target) return;
     setBusy(true);
     try {
@@ -173,7 +173,7 @@ export function AgentManager({ locale, initialHostID = "", onAddSSHDevice }: Pro
               <Button onClick={onAddSSHDevice}>
                 {ar ? "إضافة خادم SSH" : "Add SSH server"}
               </Button>
-              <Button variant="outline" onClick={() => { setSelectedHostID(""); void createEnrollment(); }} disabled={busy}>
+              <Button variant="outline" onClick={() => { setSelectedHostID(""); void createEnrollment(""); }} disabled={busy}>
                 {ar ? "ربط Agent فقط" : "Connect Agent only"}
               </Button>
             </Empty>
