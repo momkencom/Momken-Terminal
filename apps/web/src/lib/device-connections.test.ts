@@ -31,9 +31,9 @@ test("Agent enrollment candidates are SSH-first and exclude Agent-only or alread
   assert.deepEqual(getSSHEnrollmentCandidates(devices).map((device) => device.id), ["ssh-1"]);
 });
 
-test("Agent enrollment requires an explicitly selected existing SSH device", async () => {
+test("Agent enrollment supports standalone and hybrid device targets", async () => {
   const { getAgentEnrollmentPayload } = await import("./device-connections.ts");
-  assert.equal(getAgentEnrollmentPayload(""), null);
-  assert.equal(getAgentEnrollmentPayload("   "), null);
+  assert.deepEqual(getAgentEnrollmentPayload(""), {});
+  assert.deepEqual(getAgentEnrollmentPayload("   "), {});
   assert.deepEqual(getAgentEnrollmentPayload("ssh-1"), { host_id: "ssh-1" });
 });
