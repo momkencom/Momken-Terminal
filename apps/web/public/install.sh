@@ -31,6 +31,10 @@ done
 
 [[ -n "$TOKEN" ]] || { echo "Missing --token" >&2; usage >&2; exit 2; }
 [[ -n "${APP_NAME//[[:space:]]/}" && ${#APP_NAME} -le 80 ]] || { echo "APP_NAME must be 1-80 non-whitespace characters" >&2; exit 2; }
+if printf "%s" "$APP_NAME" | LC_ALL=C grep -q '[[:cntrl:]%\\]'; then
+  echo "APP_NAME must not contain control characters, percent signs, or backslashes" >&2
+  exit 2
+fi
 APP_SLUG="$(printf "%s" "$APP_NAME" | tr "[:upper:]" "[:lower:]" | sed -E "s/[^a-z0-9]+/-/g; s/^-+//; s/-+$//")"
 [[ -n "$APP_SLUG" ]] || { echo "APP_NAME must contain letters or numbers" >&2; exit 2; }
 [[ "$TOKEN" =~ ^mtenroll_[A-Za-z0-9_-]+$ ]] || { echo "Invalid enrollment token format" >&2; exit 2; }
