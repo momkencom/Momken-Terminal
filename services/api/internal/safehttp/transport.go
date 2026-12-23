@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -134,10 +135,55 @@ func NewClient(ctx context.Context, rawURL string, resolver Resolver) (*http.Cli
 		return nil, fmt.Errorf("connect to validated endpoint addresses: %w", lastErr)
 	}
 	return &http.Client{
-		Transport: transport,
+		Transport: boundedRoundTripper{base: transport, maxBodyBytes: 4 << 20},
 		Timeout:   30 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 	}, nil
+}
+
+
+const maxOutboundResponseBytes = 4 << 20
+
+var errOutboundResponseTooLarge = errors.New("outbound response exceeds the configured size limit")
+
+type boundedRoundTripper struct {
+	base         http.RoundTripper
+	maxBodyBytes int64
+}
+
+func (t boundedRoundTripper) RoundTrip(request *http.Request) (*http.Response, error) {
+	response, err := t.base.RoundTrip(request)
+	if err != nil || response == nil || response.Body == nil {
+		return response, err
+	}
+	limit := t.maxBodyBytes
+	if limit <= 0 {
+		limit = maxOutboundResponseBytes
+	}
+	response.Body = &boundedResponseBody{ReadCloser: response.Body, limit: limit}
+	return response, nil
+}
+
+type boundedResponseBody struct {
+	io.ReadCloser
+	limit int64
+	read  int64
+}
+
+func (b *boundedResponseBody) Read(p []byte) (int, error) {
+	if b.read > b.limit {
+		return 0, errOutboundResponseTooLarge
+	}
+	remaining := b.limit + 1 - b.read
+	if int64(len(p)) > remaining {
+		p = p[:remaining]
+	}
+	n, err := b.ReadCloser.Read(p)
+	b.read += int64(n)
+	if b.read > b.limit {
+		return n, errOutboundResponseTooLarge
+	}
+	return n, err
 }
