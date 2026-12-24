@@ -81,10 +81,9 @@ export function ExternalMCPIntegrations({ locale }: Props) {
       const response = await fetch(`/api/v1/mcp/integrations/${item.id}/refresh`, { method: "POST" });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error ?? "Could not discover MCP tools");
-      setToolsByID((current) => ({ ...current, [item.id]: (body.tools ?? []).map((tool: IntegrationTool) => ({ ...tool, enabled: false })) }));
       setExpandedID(item.id);
       toast.success(ar ? `تم اكتشاف ${body.tool_count ?? 0} أداة` : `Discovered ${body.tool_count ?? 0} tools`);
-      await refresh();
+      await Promise.all([refresh(), loadTools(item)]);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Tool discovery failed");
     } finally {
