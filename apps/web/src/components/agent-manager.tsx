@@ -32,7 +32,11 @@ import { ConfirmActionDialog } from "@/components/confirm-action-dialog";
 import { getAgentEnrollmentPayload, getSSHEnrollmentCandidates } from "@/lib/device-connections";
 
 type Props = { locale: "ar" | "en"; initialHostID?: string; onAddSSHDevice: () => void };
-type Enrollment = { code: string; expires_in: number; server_url: string; host_id?: string };
+type Enrollment = { code: string; expires_in: number; server_url: string; app_name?: string; host_id?: string };
+function shellQuote(value: string) {
+  return "'" + value.replace(/'/g, "'\\''") + "'";
+}
+
 type AgentDevice = {
   id: string;
   name: string;
@@ -74,11 +78,11 @@ export function AgentManager({ locale, initialHostID = "", onAddSSHDevice }: Pro
   }, [refreshDevices]);
   const serverURL = enrollment?.server_url.replace(/\/+$/, "") ?? "";
   const command = enrollment
-    ? `curl -fsSL ${serverURL}/install.sh | sudo bash -s -- --token ${enrollment.code}`
+    ? `curl -fsSL ${serverURL}/install.sh | sudo bash -s -- --token ${enrollment.code} --app-name ${shellQuote(enrollment.app_name ?? "Momken Terminal")}`
     : "";
 
-  async function createEnrollment() {
-    const target = getAgentEnrollmentPayload(selectedHostID);
+  async function createEnrollment(hostID = selectedHostID) {
+    const target = getAgentEnrollmentPayload(hostID);
     if (!target) return;
     setBusy(true);
     try {
@@ -173,6 +177,9 @@ export function AgentManager({ locale, initialHostID = "", onAddSSHDevice }: Pro
               <Button onClick={onAddSSHDevice}>
                 {ar ? "إضافة خادم SSH" : "Add SSH server"}
               </Button>
+              <Button variant="outline" onClick={() => { setSelectedHostID(""); void createEnrollment(""); }} disabled={busy}>
+                {ar ? "ربط Agent فقط" : "Connect Agent only"}
+              </Button>
             </Empty>
           ) : (
             <>
@@ -197,6 +204,9 @@ export function AgentManager({ locale, initialHostID = "", onAddSSHDevice }: Pro
                   {busy
                     ? (ar ? "جارٍ الإنشاء…" : "Creating…")
                     : (ar ? "إنشاء رابط تثبيت Agent" : "Generate Agent install link")}
+                </Button>
+                <Button variant="outline" onClick={() => { setSelectedHostID(""); void createEnrollment(""); }} disabled={busy}>
+                  {ar ? "جهاز Agent مستقل" : "Standalone Agent"}
                 </Button>
               </div>
             </>

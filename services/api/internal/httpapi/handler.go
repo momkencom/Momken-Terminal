@@ -33,6 +33,7 @@ type Handler struct {
 	mcpAdminKey       string
 	privilegedSigner  *privileged.Signer
 	mcpPublicOrigin   string
+	appName           string
 	sessions          *terminal.Manager
 	mcpSessionMu      sync.Mutex
 	mcpSessionOwners  map[string]string
@@ -46,7 +47,7 @@ type Handler struct {
 func New() http.Handler { return NewWithDB(nil, nil, "") }
 
 func NewWithDB(db *sql.DB, encryptionKey []byte, userEmail string) http.Handler {
-	h := &Handler{db: db, encryptionKey: encryptionKey, userEmail: userEmail, mcpAdminKey: os.Getenv("MCP_ADMIN_KEY"), mcpPublicOrigin: strings.TrimRight(os.Getenv("MCP_PUBLIC_ORIGIN"), "/"), sessions: terminal.NewManager(os.Getenv("SSH_KNOWN_HOSTS")), mcpSessionOwners: make(map[string]string), mcpSessionCursors: make(map[string]int64), mcpTunnelSessions: make(map[string]string), mcpJobs: make(map[string]*mcpJob)}
+	h := &Handler{db: db, encryptionKey: encryptionKey, userEmail: userEmail, mcpAdminKey: os.Getenv("MCP_ADMIN_KEY"), mcpPublicOrigin: strings.TrimRight(os.Getenv("MCP_PUBLIC_ORIGIN"), "/"), appName: strings.TrimSpace(os.Getenv("APP_NAME")), sessions: terminal.NewManager(os.Getenv("SSH_KNOWN_HOSTS")), mcpSessionOwners: make(map[string]string), mcpSessionCursors: make(map[string]int64), mcpTunnelSessions: make(map[string]string), mcpJobs: make(map[string]*mcpJob)}
 	if privateKey, err := privileged.LoadPrivateKeyFile(os.Getenv("PRIVILEGED_SIGNING_PRIVATE_KEY_FILE")); err == nil {
 		if signer, err := privileged.NewSigner(os.Getenv("PRIVILEGED_SIGNING_KEY_ID"), privateKey); err == nil {
 			h.privilegedSigner = signer
@@ -98,6 +99,12 @@ func NewWithDB(db *sql.DB, encryptionKey []byte, userEmail string) http.Handler 
 		mux.HandleFunc("GET /api/v1/mcp/local-servers/{id}/tools", h.listLocalMCPServerTools)
 		mux.HandleFunc("POST /api/v1/mcp/local-servers/{id}/refresh", h.refreshLocalMCPServerTools)
 		mux.HandleFunc("PUT /api/v1/mcp/local-servers/{id}/tools/{toolName}", h.setLocalMCPToolEnabled)
+		mux.HandleFunc("GET /api/v1/mcp/integrations", h.listExternalMCPIntegrations)
+		mux.HandleFunc("POST /api/v1/mcp/integrations", h.createExternalMCPIntegration)
+		mux.HandleFunc("DELETE /api/v1/mcp/integrations/{id}", h.deleteExternalMCPIntegration)
+		mux.HandleFunc("GET /api/v1/mcp/integrations/{id}/tools", h.listExternalMCPIntegrationTools)
+		mux.HandleFunc("POST /api/v1/mcp/integrations/{id}/refresh", h.refreshExternalMCPIntegrationTools)
+		mux.HandleFunc("PUT /api/v1/mcp/integrations/{id}/tools/{toolName}", h.setExternalMCPIntegrationToolEnabled)
 		mux.HandleFunc("GET /api/v1/mcp/tokens", h.listMCPTokens)
 		mux.HandleFunc("POST /api/v1/mcp/tokens", h.createMCPToken)
 		mux.HandleFunc("DELETE /api/v1/mcp/tokens/{id}", h.revokeMCPToken)

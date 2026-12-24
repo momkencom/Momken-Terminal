@@ -3,6 +3,8 @@
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 import {
   Activity,
+  TerminalSquare,
+  FolderOpen,
   Settings,
   Boxes,
   Database,
@@ -21,11 +23,14 @@ import { useTheme } from "next-themes";
 import { toast } from "sonner";
 import { MCPTokenManager } from "@/components/mcp-token-manager";
 import { LocalMCPManager } from "@/components/local-mcp-manager";
+import { ExternalMCPIntegrations } from "@/components/external-mcp-integrations";
 import { OAuthConnectionsManager } from "@/components/oauth-connections-manager";
 import { EmailDeliverySettings } from "@/components/email-delivery-settings";
 import { AgentManager } from "@/components/agent-manager";
 import { DeviceOverview } from "@/components/device-overview";
 import { DeviceOperations } from "@/components/device-operations";
+import { TerminalWorkspace } from "@/components/terminal-workspace";
+import { FileBrowser } from "@/components/file-browser";
 import { SecretsManager } from "@/components/secrets-manager";
 import { WorkspacePageHeader } from "@/components/workspace-components";
 import { isApiReachable } from "@/lib/api-health";
@@ -145,7 +150,7 @@ type SSHConfigEntry = {
   proxy_jump?: string[];
 };
 type Locale = "ar" | "en";
-type Section = "hosts" | "agents" | "device" | "docker" | "databases" | "processes" | "connect" | "secrets" | "environment" | "settings";
+type Section = "hosts" | "terminal" | "files" | "agents" | "device" | "docker" | "databases" | "processes" | "connect" | "secrets" | "environment" | "settings";
 
 const copy = {
   en: {
@@ -371,6 +376,8 @@ const navGroups: {
     items: [
       { id: "connect", icon: Cloud },
       { id: "hosts", icon: Server },
+      { id: "terminal", icon: TerminalSquare },
+      { id: "files", icon: FolderOpen },
       { id: "agents", icon: Command },
     ],
   },
@@ -513,6 +520,8 @@ export default function Home() {
     getWorkspaceItem(
       [
         { id: "hosts", label: t.hosts },
+        { id: "terminal", label: t.terminal },
+        { id: "files", label: t.files },
         { id: "agents", label: t.agents },
         { id: "secrets", label: t.secrets },
         { id: "environment", label: t.environment },
@@ -530,6 +539,8 @@ export default function Home() {
     ? {
         connect: "اربط جهازاً عبر Connector Agent، وتابع حالة التسجيل والاتصال من مكان واحد.",
         hosts: t.hostDescription,
+        terminal: "جلسة طرفية تفاعلية عبر اتصال SSH موثّق أو Agent متصل.",
+        files: "تصفح الملفات البعيدة وإدارتها عبر اتصال موثّق بالجهاز.",
         agents: "إدارة وصول MCP والتكاملات المحلية وصلاحيات الأدوات المتاحة للوكلاء.",
         device: "حالة الجهاز المحدد وموارده وقنوات الاتصال المتاحة.",
         docker: "استعراض الحاويات وخدماتها وإجراءات التشغيل المصرّح بها.",
@@ -542,6 +553,8 @@ export default function Home() {
     : {
         connect: "Enroll a device with Connector Agent and track registration and connectivity in one place.",
         hosts: t.hostDescription,
+        terminal: "Interactive shell sessions over verified SSH or an online Agent connection.",
+        files: "Browse and manage remote files through a verified device connection.",
         agents: "Manage MCP access, local integrations and the tool permissions available to agents.",
         device: "Review the selected device, its resources and available connection channels.",
         docker: "Inspect containers and services, and perform explicitly authorized lifecycle actions.",
@@ -581,7 +594,7 @@ export default function Home() {
       if (!response.ok) throw new Error(result.error ?? t.saveError);
       setHosts((current) => [...current, result as Host]);
       setAgentHostToLink((result as Host).id);
-      setSection("connect");
+      navigate("connect");
       setShowAddHost(false);
       setSelectedKeyID("");
       setSelectedJumpHostID("");
@@ -725,10 +738,7 @@ export default function Home() {
                 </div>
               </div>
             </div>
-            <Button
-              variant="outline"
-              className="h-auto justify-start gap-2 px-2.5 py-2 group-data-[collapsible=icon]:justify-center"
-            >
+            <div className="flex items-center gap-2 rounded-lg border bg-background px-2.5 py-2 group-data-[collapsible=icon]:justify-center">
               <span className="grid size-7 shrink-0 place-items-center rounded-md bg-muted text-xs font-bold">
                 M
               </span>
@@ -740,8 +750,7 @@ export default function Home() {
                   Devices & operations
                 </span>
               </span>
-              <ChevronDown className="size-4 text-muted-foreground group-data-[collapsible=icon]:hidden" />
-            </Button>
+            </div>
           </SidebarHeader>
           <SidebarSeparator />
           <SidebarContent className="px-2 py-2">
@@ -948,7 +957,22 @@ export default function Home() {
               status={apiOnline ? "online" : "offline"}
             />
 
-            {section === "hosts" ? (
+            {section === "terminal" ? (
+              <TerminalWorkspace
+                hosts={agentHosts}
+                locale={locale}
+                initialHostID={preferredDeviceHost}
+                onAddHost={() => { navigate("hosts"); setShowAddHost(true); }}
+                onBack={() => navigate("hosts")}
+              />
+            ) : section === "files" ? (
+              <FileBrowser
+                hosts={agentHosts}
+                locale={locale}
+                initialHostID={preferredDeviceHost}
+                onBack={() => navigate("hosts")}
+              />
+            ) : section === "hosts" ? (
               <div className="space-y-6">
                 <DeviceOverview
                   devices={agentHosts}
@@ -1001,25 +1025,26 @@ export default function Home() {
                   }}
                   onOpenOverview={(id) => {
                     setPreferredDeviceHost(id);
-                    setSection("device");
+                    navigate("device");
                   }}
                 />
               </div>
             ) : section === "device" || section === "docker" || section === "databases" || section === "processes" ? (
               <DeviceOperations hosts={agentHosts} locale={locale} view={section} initialHostID={preferredDeviceHost} onBack={() => navigate("hosts")} onNavigate={(next, hostID) => {
                 setPreferredDeviceHost(hostID);
-                setSection(next);
+                navigate(next);
               }} />
             ) : section === "connect" ? (
               <AgentManager
               locale={locale}
               initialHostID={agentHostToLink}
-              onAddSSHDevice={() => { setSection("hosts"); setShowAddHost(true); }}
+              onAddSSHDevice={() => { navigate("hosts"); setShowAddHost(true); }}
             />
             ) : section === "agents" ? (
               <div className="space-y-6">
                 <MCPTokenManager locale={locale} />
                 <LocalMCPManager locale={locale} />
+                <ExternalMCPIntegrations locale={locale} />
               </div>
             ) : section === "secrets" || section === "environment" ? (
               <SecretsManager locale={locale} view={section} />
@@ -1045,8 +1070,8 @@ export default function Home() {
           {([
             { id: "connect" as const, icon: Cloud, label: t.agentConnect },
             { id: "hosts" as const, icon: Server, label: t.hosts },
-            { id: "docker" as const, icon: Boxes, label: t.docker },
-            { id: "processes" as const, icon: Activity, label: t.processes },
+            { id: "terminal" as const, icon: TerminalSquare, label: t.terminal },
+            { id: "files" as const, icon: FolderOpen, label: t.files },
             { id: "settings" as const, icon: Settings, label: t.settings },
           ]).map((item) => {
             const Icon = item.icon;

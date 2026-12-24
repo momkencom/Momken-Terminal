@@ -29,10 +29,20 @@ SELECT CASE WHEN
 ")"
 applied_count="$(psql "$DATABASE_URL" -X -A -t -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM momken_schema_migrations')"
 if [ "$legacy_complete" = "yes" ] && [ "$applied_count" = "0" ]; then
-  echo "Existing complete schema detected; recording migration baseline."
+  # The legacy schema predates the migration ledger and already contains the
+  # schema through 031. Do not baseline newer files: they must still execute.
+  LEGACY_BASELINE_VERSION=31
+  echo "Existing complete schema detected; recording legacy baseline through 031."
   for migration in "$MIGRATIONS_DIR"/*.sql; do
+    [ -f "$migration" ] || continue
     version="$(basename "$migration")"
-    psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -q -c "INSERT INTO momken_schema_migrations(version) VALUES ('$version') ON CONFLICT DO NOTHING"
+    number="${version%%_*}"
+    case "$number" in
+      ''|*[!0-9]*) continue ;;
+    esac
+    if [ "$number" -le "$LEGACY_BASELINE_VERSION" ]; then
+      psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -q -c "INSERT INTO momken_schema_migrations(version) VALUES ('$version') ON CONFLICT DO NOTHING"
+    fi
   done
 fi
 for migration in "$MIGRATIONS_DIR"/*.sql; do

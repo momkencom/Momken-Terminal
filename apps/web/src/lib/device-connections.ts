@@ -33,7 +33,7 @@ export function getSSHEnrollmentCandidates<T extends SSHEnrollmentCandidate>(dev
   return devices.filter((device) => (device.connection_type ?? "ssh") === "ssh");
 }
 
-export function getAgentEnrollmentPayload(hostID: string): { host_id: string } | null {
+export function getAgentEnrollmentPayload(hostID: string): { host_id?: string } {
   const normalized = hostID.trim();
-  return normalized ? { host_id: normalized } : null;
+  return normalized ? { host_id: normalized } : {};
 }

@@ -24,7 +24,7 @@ export function filterWorkspaceItems<T extends string>(
   );
 }
 
-export const primaryWorkspaceSections = ["connect", "hosts", "agents", "device", "docker", "databases", "processes", "secrets", "environment", "settings"] as const;
+export const primaryWorkspaceSections = ["connect", "hosts", "terminal", "files", "agents", "device", "docker", "databases", "processes", "secrets", "environment", "settings"] as const;
 
 export type WorkspaceSection = (typeof primaryWorkspaceSections)[number];
 
@@ -36,6 +36,8 @@ export function getWorkspaceSectionFromSearch(search: string): WorkspaceSection 
 export const workspaceRouteBySection: Record<WorkspaceSection, string> = {
   connect: "/connect",
   hosts: "/devices",
+  terminal: "/terminal",
+  files: "/files",
   agents: "/agents",
   device: "/operations/device",
   docker: "/operations/docker",

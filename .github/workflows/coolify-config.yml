@@ -31,13 +31,24 @@ jobs:
           bash -n deploy/coolify/generate-env.sh
           bash -n deploy/coolify/preflight.sh
 
-      - name: Generate temporary test environment
+      - name: Generate production test environment
         run: |
-          bash deploy/coolify/generate-env.sh "$RUNNER_TEMP/.env.coolify"
+          bash deploy/coolify/generate-env.sh "$RUNNER_TEMP/.env.coolify.production"
 
-      - name: Validate Docker Compose configuration
+      - name: Generate development test environment
+        run: |
+          MOMKEN_ENVIRONMENT=development bash deploy/coolify/generate-env.sh "$RUNNER_TEMP/.env.coolify.development"
+
+      - name: Validate production Docker Compose configuration
         run: |
           docker compose \
-            --env-file "$RUNNER_TEMP/.env.coolify" \
+            --env-file "$RUNNER_TEMP/.env.coolify.production" \
+            -f deploy/coolify/compose.yaml \
+            config --quiet
+
+      - name: Validate development Docker Compose configuration
+        run: |
+          docker compose \
+            --env-file "$RUNNER_TEMP/.env.coolify.development" \
             -f deploy/coolify/compose.yaml \
             config --quiet

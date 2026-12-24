@@ -64,9 +64,15 @@ func (h *Handler) createAgentEnrollment(w http.ResponseWriter, r *http.Request) 
 	}
 	in.Name = strings.TrimSpace(in.Name)
 	in.HostID = strings.TrimSpace(in.HostID)
-	if in.HostID == "" || len(in.Name) > 100 {
-		writeError(w, 400, "host_id is required; add an SSH device first")
+	if len(in.Name) > 100 {
+		writeError(w, 400, "name must be 100 characters or fewer")
 		return
+	}
+	if in.Name == "" {
+		in.Name = strings.TrimSpace(h.appName)
+		if in.Name == "" {
+			in.Name = "Momken Terminal"
+		}
 	}
 	userID, err := h.localUserID(r.Context())
 	if err != nil {
@@ -78,22 +84,28 @@ func (h *Handler) createAgentEnrollment(w http.ResponseWriter, r *http.Request) 
 		writeError(w, 500, "could not create enrollment code")
 		return
 	}
-	var hostName, connectionType, authType string
-	if err := h.db.QueryRowContext(r.Context(), `SELECT name,connection_type,auth_type FROM hosts WHERE id=$1 AND user_id=$2`, in.HostID, userID).Scan(&hostName, &connectionType, &authType); err != nil {
-		writeError(w, 404, "SSH device not found")
-		return
+	if in.HostID != "" {
+		var hostName, connectionType, authType string
+		if err := h.db.QueryRowContext(r.Context(), `SELECT name,connection_type,auth_type FROM hosts WHERE id=$1 AND user_id=$2`, in.HostID, userID).Scan(&hostName, &connectionType, &authType); err != nil {
+			writeError(w, 404, "SSH device not found")
+			return
+		}
+		if err := validateAgentEnrollmentTarget(in.HostID, connectionType, authType); err != nil {
+			writeError(w, 409, err.Error())
+			return
+		}
+		in.Name = hostName
 	}
-	if err := validateAgentEnrollmentTarget(in.HostID, connectionType, authType); err != nil {
-		writeError(w, 409, err.Error())
-		return
-	}
-	in.Name = hostName
 	_, err = h.db.ExecContext(r.Context(), `INSERT INTO agent_enrollments(user_id,name,host_id,code_hash,expires_at) VALUES($1,$2,NULLIF($3,'')::uuid,$4,now()+interval '10 minutes')`, userID, in.Name, in.HostID, agentprotocol.TokenHash(code))
 	if err != nil {
 		writeError(w, 500, "could not create enrollment")
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"code": code, "expires_in": 600, "server_url": h.mcpPublicOrigin, "install_command": fmt.Sprintf("momken-terminal-agent enroll --server %s --code %s", h.mcpPublicOrigin, code)})
+	appName := strings.TrimSpace(h.appName)
+	if appName == "" {
+		appName = "Momken Terminal"
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"code": code, "expires_in": 600, "server_url": h.mcpPublicOrigin, "app_name": appName, "install_command": fmt.Sprintf("momken-terminal-agent enroll --server %s --code %s", h.mcpPublicOrigin, code)})
 }
 
 func (h *Handler) enrollAgent(w http.ResponseWriter, r *http.Request) {
@@ -112,15 +124,11 @@ func (h *Handler) enrollAgent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	var enrollmentID, userID, linkedHostID string
-	err = tx.QueryRowContext(r.Context(), `SELECT id::text,user_id::text,COALESCE(host_id::text,'') FROM agent_enrollments WHERE code_hash=$1 AND consumed_at IS NULL AND expires_at>now() FOR UPDATE`, agentprotocol.TokenHash(in.Code)).Scan(&enrollmentID, &userID, &linkedHostID)
+	var enrollmentID, userID, linkedHostID, enrollmentName string
+	err = tx.QueryRowContext(r.Context(), `SELECT id::text,user_id::text,COALESCE(host_id::text,''),name FROM agent_enrollments WHERE code_hash=$1 AND consumed_at IS NULL AND expires_at>now() FOR UPDATE`, agentprotocol.TokenHash(in.Code)).Scan(&enrollmentID, &userID, &linkedHostID, &enrollmentName)
 
 	if err != nil {
 		writeError(w, 401, "enrollment code is invalid, expired, or already used")
-		return
-	}
-	if linkedHostID == "" {
-		writeError(w, http.StatusConflict, "enrollment must be linked to an existing SSH device")
 		return
 	}
 	token, err := randomAgentSecret("mta_", 36)
@@ -135,6 +143,8 @@ func (h *Handler) enrollAgent(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusConflict, "SSH device already has an Agent channel or is no longer available")
 			return
 		}
+	} else {
+		err = tx.QueryRowContext(r.Context(), `INSERT INTO hosts(user_id,name,hostname,port,username,auth_type,connection_type,agent_token_hash) VALUES($1,$2,'agent-managed',22,'agent','agent','agent',$3) RETURNING id::text`, userID, enrollmentName, agentprotocol.TokenHash(token)).Scan(&hostID)
 	}
 	if err != nil {
 		writeError(w, 500, "could not register device")
