@@ -10,7 +10,7 @@ func TestValidateToolArguments(t *testing.T) {
 	schema := json.RawMessage(`{"type":"object","properties":{"query":{"type":"string","minLength":1}},"required":["query"],"additionalProperties":false}`)
 
 	t.Run("accepts valid arguments", func(t *testing.T) {
-		if err := ValidateToolArguments(schema, map[string]any{"query":"hello"}); err != nil {
+		if err := ValidateToolArguments(schema, map[string]any{"query": "hello"}); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -20,7 +20,7 @@ func TestValidateToolArguments(t *testing.T) {
 		}
 	})
 	t.Run("rejects unexpected property", func(t *testing.T) {
-		if err := ValidateToolArguments(schema, map[string]any{"query":"hello","admin":true}); err == nil {
+		if err := ValidateToolArguments(schema, map[string]any{"query": "hello", "admin": true}); err == nil {
 			t.Fatal("expected additional property validation error")
 		}
 	})
@@ -31,7 +31,7 @@ func TestValidateToolArguments(t *testing.T) {
 		}
 	})
 	t.Run("rejects oversized arguments", func(t *testing.T) {
-		if err := ValidateToolArguments(schema, map[string]any{"query":strings.Repeat("x", MaxToolArgumentsBytes)}); err == nil {
+		if err := ValidateToolArguments(schema, map[string]any{"query": strings.Repeat("x", MaxToolArgumentsBytes)}); err == nil {
 			t.Fatal("expected oversized arguments to be rejected")
 		}
 	})
