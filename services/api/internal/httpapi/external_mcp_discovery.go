@@ -54,23 +54,33 @@ func (h *Handler) refreshExternalMCPIntegrationTools(w http.ResponseWriter, r *h
 	}
 	defer tx.Rollback()
 
-	if _, err = tx.ExecContext(r.Context(), `
-		DELETE FROM mcp_external_integration_tools t
-		USING mcp_external_integrations i
-		WHERE t.integration_id = i.id AND i.id = $1 AND i.owner_user_id = $2`,
-		r.PathValue("id"), userID); err != nil {
-		writeError(w, http.StatusInternalServerError, "could not replace discovered tools")
-		return
-	}
+	names := make([]string, 0, len(discovered))
 	for _, tool := range discovered {
 		if _, err = tx.ExecContext(r.Context(), `
 			INSERT INTO mcp_external_integration_tools
 				(integration_id, tool_name, tool_description, input_schema, enabled)
-			VALUES ($1, $2, $3, $4::jsonb, false)`,
+			VALUES ($1, $2, $3, $4::jsonb, false)
+			ON CONFLICT (integration_id, tool_name) DO UPDATE
+			SET tool_description = EXCLUDED.tool_description,
+			    enabled = CASE
+			      WHEN mcp_external_integration_tools.input_schema = EXCLUDED.input_schema
+			      THEN mcp_external_integration_tools.enabled
+			      ELSE false
+			    END,
+			    input_schema = EXCLUDED.input_schema,
+			    discovered_at = now()`,
 			r.PathValue("id"), tool.Name, tool.Description, string(tool.InputSchema)); err != nil {
 			writeError(w, http.StatusInternalServerError, "could not save discovered tools")
 			return
 		}
+		names = append(names, tool.Name)
+	}
+	if _, err = tx.ExecContext(r.Context(), `
+		DELETE FROM mcp_external_integration_tools
+		WHERE integration_id = $1 AND NOT (tool_name = ANY($2::text[]))`,
+		r.PathValue("id"), names); err != nil {
+		writeError(w, http.StatusInternalServerError, "could not remove stale discovered tools")
+		return
 	}
 	if _, err = tx.ExecContext(r.Context(), `
 		UPDATE mcp_external_integrations
