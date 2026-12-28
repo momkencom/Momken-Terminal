@@ -45,9 +45,6 @@ func main() {
 		addr = "127.0.0.1:8081"
 	}
 	userEmail := os.Getenv("LOCAL_USER_EMAIL")
-	if userEmail == "" {
-		userEmail = "admin@momken.com"
-	}
 	server := &http.Server{
 		Addr: addr, Handler: httpapi.NewWithDB(db, key, userEmail),
 		ReadHeaderTimeout: 5 * time.Second,

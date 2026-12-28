@@ -762,17 +762,6 @@ func (h *Handler) oauthToken(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, response)
 }
 
-func (h *Handler) bootstrapAdminPassword(email, password string) error {
-	if password == "" {
-		return nil
-	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
-	if err != nil {
-		return err
-	}
-	_, err = h.db.Exec(`UPDATE users SET password_hash=$1 WHERE lower(email)=lower($2) AND password_hash IS NULL`, hash, email)
-	return err
-}
 func (h *Handler) oauthAuthorizeHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		h.oauthAuthorize(w, r)

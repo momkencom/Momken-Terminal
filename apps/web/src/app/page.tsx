@@ -448,6 +448,12 @@ export default function Home() {
     fetch("/api/v1/auth/me", { cache: "no-store" })
       .then(async (response) => {
         if (!response.ok) {
+          const setupRes = await fetch("/api/v1/auth/setup", { cache: "no-store" }).catch(() => null);
+          const setupData = setupRes && setupRes.ok ? (await setupRes.json().catch(() => null)) as { required?: boolean } | null : null;
+          if (setupData?.required === true) {
+            window.location.replace("/setup");
+            return;
+          }
           window.location.replace(
             "/login?next=" + encodeURIComponent(window.location.pathname + window.location.search),
           );

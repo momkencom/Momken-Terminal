@@ -176,7 +176,7 @@ New tokens can be restricted to selected hosts, absolute filesystem roots, and e
 
 ## Momken Terminal core product
 
-The product UI is intentionally limited to four work areas: **Devices**, **Terminal**, **Files**, and **AI Agents / MCP**. Browser access requires the owner login. New users can register according to `REGISTRATION_MODE` (open by default, invite_only, or closed). Existing accounts sign in with their own email and password. The legacy `LOCAL_USER_EMAIL` and `LOCAL_ADMIN_PASSWORD` settings are retained only for internal bootstrap/background compatibility; authenticated requests are scoped to the signed-in individual.
+The product UI is intentionally limited to four work areas: **Devices**, **Terminal**, **Files**, and **AI Agents / MCP**. Browser access opens `/setup` first when no administrator account exists yet. New users can register according to `REGISTRATION_MODE` (open by default, invite_only, or closed). Existing accounts sign in with their own email and password; authenticated requests are scoped to the signed-in individual.
 
 ### MCP and OAuth
 
@@ -231,6 +231,6 @@ Generate a new environment file and strong random secrets without overwriting an
 - Production: `make setup` (creates `.env.production`).
 - Development: `make setup ENV=development` (creates `.env`).
 
-The setup target uses OpenSSL to generate independent 32-byte random values for the PostgreSQL password, credential-encryption key, MCP admin key, and local admin password. It writes the file with permissions `0600` and refuses to overwrite an existing environment file. Keep these files out of version control and back up the credential-encryption key securely; losing or rotating it can make previously encrypted credentials unreadable.
+The setup target uses OpenSSL to generate independent 32-byte random values for the PostgreSQL password, credential-encryption key, and MCP admin key. It writes the file with permissions `0600` and refuses to overwrite an existing environment file. Keep these files out of version control and back up the credential-encryption key securely; losing or rotating it can make previously encrypted credentials unreadable.
 
-For production, review `MCP_PUBLIC_ORIGIN`, `LOCAL_USER_EMAIL`, and `SSH_KNOWN_HOSTS` before deployment. Then run `make config` and `make deploy`. Development setup creates `.env` for the local API/PostgreSQL workflow; it does not start services automatically.
+For production, review `MCP_PUBLIC_ORIGIN` and `SSH_KNOWN_HOSTS` before deployment. Then run `make config` and `make deploy`. Development setup creates `.env` for the local API/PostgreSQL workflow; it does not start services automatically.

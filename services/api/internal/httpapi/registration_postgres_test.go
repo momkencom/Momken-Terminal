@@ -13,7 +13,6 @@ import (
 
 func newRegistrationRouter(t *testing.T, f *postgresApprovalFixture) http.Handler {
 	t.Helper()
-	t.Setenv("LOCAL_ADMIN_PASSWORD", "")
 	t.Setenv("MONITORING_COLLECTION_ENABLED", "false")
 	return NewWithDB(f.db, nil, f.email)
 }

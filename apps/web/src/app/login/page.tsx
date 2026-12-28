@@ -37,14 +37,26 @@ export default function LoginPage() {
   const [busy, setBusy] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [registrationEnabled, setRegistrationEnabled] = useState(false);
-  const demoLoginEnabled = process.env.NEXT_PUBLIC_DEMO_LOGIN_ENABLED === "true";
 
   useEffect(() => {
     let active = true;
+    fetch("/api/v1/auth/setup", { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((result) => {
+        if (active && result?.required === true) {
+          window.location.replace("/setup");
+        }
+      })
+      .catch(() => undefined);
     fetch("/api/v1/auth/registration", { cache: "no-store" })
       .then((response) => (response.ok ? response.json() : null))
       .then((result) => {
-        if (active && result?.enabled === true) setRegistrationEnabled(true);
+        if (!active) return;
+        if (result?.setup_required === true) {
+          window.location.replace("/setup");
+          return;
+        }
+        if (result?.enabled === true) setRegistrationEnabled(true);
       })
       .catch(() => undefined);
     return () => {
@@ -72,22 +84,6 @@ export default function LoginPage() {
       window.location.replace(destination);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "تعذر تسجيل الدخول");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function demoLogin() {
-    setBusy(true);
-    setError("");
-    try {
-      const response = await fetch("/api/demo-login", { method: "POST" });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error ?? "تعذر تسجيل دخول الديمو");
-      toast.success("تم تسجيل الدخول بحساب الديمو");
-      window.location.replace(getPostLoginDestination(window.location.search));
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "تعذر تسجيل دخول الديمو");
     } finally {
       setBusy(false);
     }
@@ -186,18 +182,6 @@ export default function LoginPage() {
                 )}
                 {busy ? "جارٍ التحقق…" : "تسجيل الدخول"}
               </Button>
-              {demoLoginEnabled && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="w-full"
-                  disabled={busy}
-                  onClick={demoLogin}
-                >
-                  {busy ? <Spinner data-icon="inline-start" /> : <TerminalSquare data-icon="inline-start" />}
-                  Demo Login Admin
-                </Button>
-              )}
             </FieldGroup>
           </form>
         </CardContent>

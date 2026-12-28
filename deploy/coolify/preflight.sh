@@ -16,13 +16,12 @@ docker info >/dev/null 2>&1 || fail "Docker Engine is unavailable."
 docker compose version >/dev/null 2>&1 || fail "Docker Compose plugin is unavailable."
 pass "Docker Engine and Compose are available."
 
-for key in POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB CREDENTIAL_ENCRYPTION_KEY MCP_ADMIN_KEY LOCAL_ADMIN_PASSWORD; do
+for key in POSTGRES_USER POSTGRES_PASSWORD POSTGRES_DB CREDENTIAL_ENCRYPTION_KEY MCP_ADMIN_KEY; do
   grep -Eq "^${key}=.+" "$ENV_FILE" || fail "Missing $key in environment file."
 done
 grep -Eq '^CREDENTIAL_ENCRYPTION_KEY=[0-9a-fA-F]{64}$' "$ENV_FILE" || fail "CREDENTIAL_ENCRYPTION_KEY must be exactly 64 hexadecimal characters."
 grep -Eq '^MCP_ADMIN_KEY=[0-9a-fA-F]{64}$' "$ENV_FILE" || fail "MCP_ADMIN_KEY must be exactly 64 hexadecimal characters."
 grep -Eq '^POSTGRES_PASSWORD=[0-9a-fA-F]{64}$' "$ENV_FILE" || fail "POSTGRES_PASSWORD must be exactly 64 hexadecimal characters."
-grep -Eq '^LOCAL_ADMIN_PASSWORD=[0-9a-fA-F]{64}$' "$ENV_FILE" || fail "LOCAL_ADMIN_PASSWORD must be exactly 64 hexadecimal characters."
 grep -Fxq 'MCP_PUBLIC_ORIGIN=https://terminal.momken.com' "$ENV_FILE" || fail "MCP_PUBLIC_ORIGIN must equal https://terminal.momken.com."
 pass "Required variables and secret formats are valid (values not displayed)."
 

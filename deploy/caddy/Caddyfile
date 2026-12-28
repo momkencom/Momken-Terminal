@@ -93,7 +93,7 @@ dev.terminal.momken.com {
         reverse_proxy 127.0.0.1:8081
     }
 
-    # Everything else, including /api/demo-login and Next.js HMR, belongs to Next.
+    # Everything else, including Next.js routes and HMR, belongs to Next.
     handle {
         reverse_proxy 127.0.0.1:3000
     }

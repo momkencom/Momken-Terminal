@@ -15,9 +15,8 @@ The script creates `.env.coolify` with restrictive permissions (`0600`) and gene
 - `POSTGRES_PASSWORD`: 64 hexadecimal characters
 - `CREDENTIAL_ENCRYPTION_KEY`: exactly 64 hexadecimal characters
 - `MCP_ADMIN_KEY`: exactly 64 hexadecimal characters
-- `LOCAL_ADMIN_PASSWORD`: 64 hexadecimal characters
 
-It also sets `MCP_PUBLIC_ORIGIN=https://terminal.momken.com`, `LOCAL_USER_EMAIL=admin@momken.com`, and `REGISTRATION_MODE=closed`.
+It also sets `MCP_PUBLIC_ORIGIN=https://terminal.momken.com` and `REGISTRATION_MODE=closed`. The first administrator account is created via `/setup` on initial launch.
 
 The generator refuses to overwrite an existing file, preventing accidental password/key rotation. Keep the generated file securely backed up. Copy its values into the Coolify resource's Environment Variables; do not commit the file or paste secrets into GitHub. If you need to regenerate credentials intentionally, first understand the impact: changing the credential encryption key can make previously encrypted credentials unreadable, and changing database credentials requires a coordinated database update.
 
@@ -51,8 +50,6 @@ The generator supplies all required values:
 - `CREDENTIAL_ENCRYPTION_KEY` (exactly 64 hexadecimal characters; keep the original key backed up)
 - `MCP_ADMIN_KEY` (64 hexadecimal characters)
 - `MCP_PUBLIC_ORIGIN=https://terminal.momken.com`
-- `LOCAL_USER_EMAIL=admin@momken.com`
-- `LOCAL_ADMIN_PASSWORD` (64 hexadecimal characters)
 - `REGISTRATION_MODE=closed`
 
 Optional SMTP and monitoring settings are listed in `.env.production.example`. Coolify injects these values into the Compose interpolation environment; this file intentionally does not depend on a server-side `.env.production` file.

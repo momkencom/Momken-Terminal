@@ -30,10 +30,9 @@ setup: ## Create or safely complete a development or production environment file
 	[[ -n "$$pg_user" ]] || { pg_user=momken_terminal; set_value POSTGRES_USER "$$pg_user"; }; [[ -n "$$pg_db" ]] || { pg_db=momken_terminal; set_value POSTGRES_DB "$$pg_db"; }; \
 	pg_password="$$(get_value POSTGRES_PASSWORD)"; if [[ "$${#pg_password}" -lt 20 || "$$pg_password" == replace-* ]]; then pg_password="$$(openssl rand -hex 32)"; set_value POSTGRES_PASSWORD "$$pg_password"; fi; \
 	for key in CREDENTIAL_ENCRYPTION_KEY MCP_ADMIN_KEY; do value="$$(get_value "$$key")"; if [[ ! "$$value" =~ ^[0-9a-fA-F]{64}$$ ]]; then set_value "$$key" "$$(openssl rand -hex 32)"; fi; done; \
-	admin_password="$$(get_value LOCAL_ADMIN_PASSWORD)"; if [[ "$${#admin_password}" -lt 16 || "$$admin_password" == replace-* ]]; then set_value LOCAL_ADMIN_PASSWORD "$$(openssl rand -hex 32)"; fi; \
 	set_value DATABASE_URL "postgres://$${pg_user}:$${pg_password}@$${db_host}/$${pg_db}?sslmode=disable"; \
 	chmod 600 "$$target"; \
-	echo "Environment ready: $$target (permissions 0600)."; echo "Review MCP_PUBLIC_ORIGIN, LOCAL_USER_EMAIL and SSH_KNOWN_HOSTS before starting services."
+	echo "Environment ready: $$target (permissions 0600)."; echo "Review MCP_PUBLIC_ORIGIN and SSH_KNOWN_HOSTS before starting services."
 check-docker: ## Verify Docker Engine and Compose are available
 	@command -v docker >/dev/null || { echo "Docker is required" >&2; exit 1; }
 	@docker info >/dev/null
@@ -45,7 +44,6 @@ check-env: check-docker ## Validate production environment file and required sec
 	@grep -Eq '^CREDENTIAL_ENCRYPTION_KEY=[0-9a-fA-F]{64}$$' "$(ENV_FILE)" || { echo "CREDENTIAL_ENCRYPTION_KEY must be exactly 64 hexadecimal characters." >&2; exit 1; }
 	@grep -Eq '^MCP_ADMIN_KEY=[0-9a-fA-F]{64}$$' "$(ENV_FILE)" || { echo "MCP_ADMIN_KEY must be exactly 64 hexadecimal characters." >&2; exit 1; }
 	@grep -Eq '^POSTGRES_PASSWORD=.{20,}$$' "$(ENV_FILE)" || { echo "POSTGRES_PASSWORD must contain at least 20 characters." >&2; exit 1; }
-	@grep -Eq '^LOCAL_ADMIN_PASSWORD=.{16,}$$' "$(ENV_FILE)" || { echo "LOCAL_ADMIN_PASSWORD must contain at least 16 characters." >&2; exit 1; }
 	@$(COMPOSE) config -q
 
 config: check-env ## Validate the resolved production Compose configuration

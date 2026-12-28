@@ -156,9 +156,6 @@ func NewWithDB(db *sql.DB, encryptionKey []byte, userEmail string) http.Handler 
 			go h.monitoringCollectorLoop()
 		}
 		go h.ephemeralDownloadCleanupLoop()
-		if err := h.bootstrapAdminPassword(userEmail, os.Getenv("LOCAL_ADMIN_PASSWORD")); err != nil {
-			log.Printf("could not initialize local login password: %v", err)
-		}
 		return securityHeaders(h.webSessionGuard(mux))
 	}
 	return securityHeaders(mux)
